@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Home,
   ArrowRight,
   ShieldCheck,
   Building2,
@@ -25,6 +24,7 @@ import {
   CheckCircle2,
   UserCircle,
 } from 'lucide-react-native';
+import { BrandLogo } from '../../../shared/components/BrandLogo';
 import { ApiError } from '../../../core/api/client';
 import { requestOtp, verifyOtp } from '../../../core/api/investormart';
 import type { StoredSession } from '../../../core/auth/session';
@@ -64,12 +64,56 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
   const [companyName, setCompanyName] = useState('');
   const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
   const [challengeId, setChallengeId] = useState<string | null>(null);
-  const [developmentOtp, setDevelopmentOtp] = useState<string | null>(null);
+  const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(null);
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [focusedOtpIndex, setFocusedOtpIndex] = useState<number | null>(null);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const otpInputs = useRef<Array<TextInputInstance | null>>([]);
 
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOtpSent) return undefined;
+
+    const interval = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(interval);
+  }, [isOtpSent]);
+
+  const resendSecondsRemaining = resendAvailableAt === null
+    ? 0
+    : Math.max(0, Math.ceil((resendAvailableAt - now) / 1_000));
+  const otpExpired = expiresAt !== null && now >= expiresAt;
+
+  const resetOtpChallenge = () => {
+    Keyboard.dismiss();
+    setIsOtpSent(false);
+    setChallengeId(null);
+    setOtpCode(['', '', '', '', '', '']);
+    setResendAvailableAt(null);
+    setExpiresAt(null);
+  };
+
   const updateOtpDigit = (index: number, value: string) => {
-    const digits = value.replace(/\D/g, '').slice(0, 6 - index);
+    const rawDigits = value.replace(/\D/g, '');
+    if (rawDigits.length >= 6) {
+      const sixDigits = rawDigits.slice(0, 6).split('');
+      setOtpCode(sixDigits);
+      otpInputs.current[5]?.focus();
+      return;
+    }
+
+    const digits = rawDigits.slice(0, 6 - index);
     const next = [...otpCode];
     digits.split('').forEach((digit, offset) => { next[index + offset] = digit; });
     if (digits === '') next[index] = '';
@@ -80,6 +124,7 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
   };
 
   const handleSendOtp = async () => {
+    Keyboard.dismiss();
     const phoneDigits = phoneNumber.replace(/\D/g, '');
     if (phoneDigits.length !== 10) {
       Alert.alert('Phone Number Required', 'Please enter a valid 10-digit mobile number.');
@@ -101,10 +146,13 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
     }
     try {
       setIsSubmitting(true);
-      const challenge = await requestOtp(phoneNumber);
+      const challenge = await requestOtp(phoneDigits, '+91');
       setChallengeId(challenge.challenge_id);
-      setDevelopmentOtp(challenge.development_otp ?? null);
+      setOtpCode(['', '', '', '', '', '']);
+      setResendAvailableAt(Date.now() + (challenge.resend_after_seconds * 1_000));
+      setExpiresAt(Date.parse(challenge.expires_at));
       setIsOtpSent(true);
+      setTimeout(() => otpInputs.current[0]?.focus(), 0);
     } catch (error) {
       Alert.alert('OTP not sent', error instanceof ApiError ? error.message : 'Please check your connection and try again.');
     } finally {
@@ -113,8 +161,13 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
   };
 
   const handleVerifyOtp = async () => {
+    Keyboard.dismiss();
     if (!challengeId || otpCode.join('').length !== 6) {
       Alert.alert('OTP Required', 'Enter the complete OTP sent to your mobile number.');
+      return;
+    }
+    if (otpExpired) {
+      Alert.alert('OTP expired', 'Request a new verification code and try again.');
       return;
     }
     try {
@@ -140,13 +193,14 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
     >
       <StatusBar barStyle="dark-content" />
 
-      {/* 1. UPPER HERO SECTION WITH VILLA PHOTO */}
       <TouchableWithoutFeedback
         onPress={Keyboard.dismiss}
         accessible={false}
         touchSoundDisabled={true}
       >
-        <View className="flex-1 relative bg-slate-900">
+        <View className="flex-1 bg-slate-900">
+          {/* 1. UPPER HERO SECTION WITH VILLA PHOTO */}
+          <View className="flex-1 relative bg-slate-900">
           {/* Full Villa Photo Background */}
           <Image
             source={villaBg}
@@ -161,24 +215,18 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
           >
             {/* Brand Header Row */}
             <View className="flex-row items-center justify-between mb-2.5">
-              <View className="flex-row items-center">
-                <View className="w-9 h-9 rounded-2xl bg-emerald-500 items-center justify-center shadow-xs">
-                  <Home size={20} color="#ffffff" strokeWidth={2.5} />
-                </View>
-                <View className="ml-2.5">
-                  <View className="flex-row items-center">
-                    <Text className="text-lg font-black text-slate-900 tracking-tight">Investor</Text>
-                    <Text className="text-lg font-black text-emerald-600 tracking-tight">Mart</Text>
-                  </View>
-                  <Text className="text-[8px] font-semibold text-slate-500 tracking-wider">
-                    Buy • Rent • Invest • Grow
-                  </Text>
-                </View>
-              </View>
+              <BrandLogo width={142} />
 
               <View className="flex-row items-center">
                 {onSkip && !isOtpSent && (
-                  <TouchableOpacity onPress={onSkip} activeOpacity={0.7} className="px-3 py-1.5 rounded-full bg-white/75 border border-white/60 mr-2">
+                  <TouchableOpacity
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      onSkip();
+                    }}
+                    activeOpacity={0.7}
+                    className="px-3 py-1.5 rounded-full bg-white/75 border border-white/60 mr-2"
+                  >
                     <Text className="text-xs font-bold text-slate-800">Skip</Text>
                   </TouchableOpacity>
                 )}
@@ -208,17 +256,18 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
             </Text>
           </View>
 
-          {/* Overlay Text on Middle Villa Image */}
-          <View className="absolute bottom-5 left-6 right-6">
-            <Text className="text-2xl font-black text-white leading-tight drop-shadow-md">
-              Discover{'\n'}Better{'\n'}Properties
-            </Text>
-            <Text className="text-xs text-white/90 font-medium mt-1 leading-snug drop-shadow-sm">
-              Homes. Commercial Spaces.{'\n'}Verified Builders. All in one app.
-            </Text>
-          </View>
+          {/* Overlay Text on Middle Villa Image (hidden when keyboard shrinks hero) */}
+          {!isKeyboardVisible && (
+            <View className="absolute bottom-5 left-6 right-6">
+              <Text className="text-2xl font-black text-white leading-tight drop-shadow-md">
+                Discover{'\n'}Better{'\n'}Properties
+              </Text>
+              <Text className="text-xs text-white/90 font-medium mt-1 leading-snug drop-shadow-sm">
+                Homes. Commercial Spaces.{'\n'}Verified Builders. All in one app.
+              </Text>
+            </View>
+          )}
         </View>
-      </TouchableWithoutFeedback>
 
       {/* 2. BOTTOM COMPACT WHITE CARD SHEET */}
       <View
@@ -228,8 +277,7 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
         {!isOtpSent ? (
           <>
             {/* Header inside Bottom Sheet */}
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-              <View>
+            <View>
                 <Text className="text-base font-black text-slate-900 tracking-tight">
                   {isSignUpMode ? 'Sign Up with Phone Number' : 'Login with Phone Number'}
                 </Text>
@@ -242,7 +290,10 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
                     <Text className="text-[11px] font-semibold text-slate-700 mt-3 mb-1.5">Select Your Role</Text>
                     <View className="flex-row space-x-2">
                       <TouchableOpacity
-                        onPress={() => setSelectedRole('client')}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setSelectedRole('client');
+                        }}
                         activeOpacity={0.8}
                         className={`flex-1 flex-row items-center justify-center py-2.5 px-2 rounded-2xl border ${
                           selectedRole === 'client' ? 'bg-emerald-50 border-emerald-600' : 'bg-slate-50 border-slate-200'
@@ -252,16 +303,19 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
                         <Text className={`text-[11px] font-bold ml-1.5 ${selectedRole === 'client' ? 'text-emerald-700' : 'text-slate-600'}`}>Client</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
-                        onPress={() => Alert.alert(
-                          'Choose provider type',
-                          'Builder, owner, and broker use the same workspace. This label is saved with your account.',
-                          [
-                            { text: 'Builder', onPress: () => setSelectedRole('builder') },
-                            { text: 'Owner', onPress: () => setSelectedRole('owner') },
-                            { text: 'Broker', onPress: () => setSelectedRole('broker') },
-                            { text: 'Cancel', style: 'cancel' },
-                          ],
-                        )}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          Alert.alert(
+                            'Choose provider type',
+                            'Builder, owner, and broker use the same workspace. This label is saved with your account.',
+                            [
+                              { text: 'Builder', onPress: () => setSelectedRole('builder') },
+                              { text: 'Owner', onPress: () => setSelectedRole('owner') },
+                              { text: 'Broker', onPress: () => setSelectedRole('broker') },
+                              { text: 'Cancel', style: 'cancel' },
+                            ],
+                          );
+                        }}
                         activeOpacity={0.8}
                         className={`flex-1 flex-row items-center justify-center py-2.5 px-2 rounded-2xl border ml-2 ${
                           selectedRole !== 'client' ? 'bg-amber-50 border-amber-600' : 'bg-slate-50 border-slate-200'
@@ -302,7 +356,6 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
                   Phone Number
                 </Text>
               </View>
-            </TouchableWithoutFeedback>
 
             {/* Phone Input Box with Flag & +91 */}
             <View className="flex-row items-center bg-white border border-slate-200 rounded-2xl px-3.5 py-2 shadow-2xs">
@@ -353,42 +406,66 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
                   Sent to +91 {phoneNumber}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => { setIsOtpSent(false); setDevelopmentOtp(null); setOtpCode(['', '', '', '', '', '']); }}>
+              <TouchableOpacity onPress={resetOtpChallenge} disabled={isSubmitting}>
                 <Text className="text-xs font-bold text-emerald-600 underline">Change</Text>
               </TouchableOpacity>
             </View>
 
-            {developmentOtp && (
-              <View className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
-                <Text className="text-center text-xs font-bold text-amber-900">Development OTP: {developmentOtp}</Text>
-              </View>
-            )}
+            {/* Six-digit OTP Boxes */}
+            <View className="flex-row items-center justify-between my-4 -mx-1">
+              {[0, 1, 2, 3, 4, 5].map((idx) => {
+                const isFocused = focusedOtpIndex === idx;
+                const isFilled = otpCode[idx] !== '';
+                return (
+                  <TextInput
+                    key={idx}
+                    ref={(input) => { otpInputs.current[idx] = input; }}
+                    value={otpCode[idx]}
+                    onChangeText={(value) => updateOtpDigit(idx, value)}
+                    onFocus={() => setFocusedOtpIndex(idx)}
+                    onBlur={() => setFocusedOtpIndex((current) => (current === idx ? null : current))}
+                    onKeyPress={({ nativeEvent }) => {
+                      if (nativeEvent.key === 'Backspace' && otpCode[idx] === '' && idx > 0) {
+                        otpInputs.current[idx - 1]?.focus();
+                      }
+                    }}
+                    keyboardType="number-pad"
+                    maxLength={idx === 0 ? 6 : 1}
+                    selectTextOnFocus
+                    editable={!isSubmitting && !otpExpired}
+                    textContentType={idx === 0 ? 'oneTimeCode' : 'none'}
+                    autoComplete={idx === 0 ? 'sms-otp' : 'off'}
+                    style={{ minWidth: 42, height: 54, borderWidth: 1.5 }}
+                    className={`flex-1 mx-1 rounded-2xl text-center text-xl font-black text-slate-900 ${
+                      isFocused
+                        ? 'border-emerald-600 bg-white'
+                        : isFilled
+                        ? 'border-slate-400 bg-white'
+                        : 'border-slate-300 bg-slate-50'
+                    }`}
+                  />
+                );
+              })}
+            </View>
 
-            {/* 4-digit OTP Boxes */}
-            <View className="flex-row justify-between my-3">
-              {[0, 1, 2, 3, 4, 5].map((idx) => (
-                <TextInput
-                  key={idx}
-                  ref={(input) => { otpInputs.current[idx] = input; }}
-                  value={otpCode[idx]}
-                  onChangeText={(value) => updateOtpDigit(idx, value)}
-                  onKeyPress={({ nativeEvent }) => {
-                    if (nativeEvent.key === 'Backspace' && otpCode[idx] === '' && idx > 0) {
-                      otpInputs.current[idx - 1]?.focus();
-                    }
-                  }}
-                  keyboardType="number-pad"
-                  maxLength={1}
-                  selectTextOnFocus
-                  className="w-13 h-13 border border-slate-200 rounded-2xl text-center text-lg font-black text-slate-900 bg-slate-50"
-                />
-              ))}
+            <View className="items-center mb-3">
+              {otpExpired ? (
+                <TouchableOpacity onPress={handleSendOtp} disabled={isSubmitting} activeOpacity={0.7}>
+                  <Text className="text-xs font-bold text-rose-600 underline">This code has expired. Request a new one.</Text>
+                </TouchableOpacity>
+              ) : resendSecondsRemaining > 0 ? (
+                <Text className="text-xs text-slate-500">Resend available in {resendSecondsRemaining}s</Text>
+              ) : (
+                <TouchableOpacity onPress={handleSendOtp} disabled={isSubmitting} activeOpacity={0.7}>
+                  <Text className="text-xs font-bold text-emerald-600 underline">Resend verification code</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Verify & Continue Button */}
             <TouchableOpacity
               onPress={handleVerifyOtp}
-              disabled={isSubmitting}
+              disabled={isSubmitting || otpExpired}
               activeOpacity={0.88}
               className="w-full bg-slate-950 py-3.5 rounded-full flex-row items-center justify-center shadow-md active:opacity-90"
             >
@@ -415,7 +492,10 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
                 {isSignUpMode ? 'Already have an account? ' : "Don't have an account? "}
               </Text>
               <TouchableOpacity
-                onPress={() => setIsSignUpMode((current) => !current)}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setIsSignUpMode((current) => !current);
+                }}
                 activeOpacity={0.7}
               >
                 <Text className="text-sm font-black text-emerald-600 underline ml-0.5">
@@ -427,46 +507,44 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
         )}
 
         {/* 3 Compact Feature Badges Row */}
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <View className="flex-row items-center justify-between space-x-2">
-            {/* Badge 1: Verified Properties */}
-            <View className="flex-1 bg-emerald-50/70 border border-emerald-100/70 rounded-2xl p-2 items-center mr-1 shadow-2xs">
-              <ShieldCheck size={18} color="#10b981" />
-              <Text className="text-[10px] font-bold text-slate-800 text-center leading-tight mt-1">
-                Verified{'\n'}Properties
-              </Text>
-            </View>
-
-            {/* Badge 2: Trusted Brokers */}
-            <View className="flex-1 bg-emerald-50/70 border border-emerald-100/70 rounded-2xl p-2 items-center mx-1 shadow-2xs">
-              <Building2 size={18} color="#10b981" />
-              <Text className="text-[10px] font-bold text-slate-800 text-center leading-tight mt-1">
-                Trusted{'\n'}Brokers
-              </Text>
-            </View>
-
-            {/* Badge 3: Better Investments */}
-            <View className="flex-1 bg-emerald-50/70 border border-emerald-100/70 rounded-2xl p-2 items-center ml-1 shadow-2xs">
-              <TrendingUp size={18} color="#10b981" />
-              <Text className="text-[10px] font-bold text-slate-800 text-center leading-tight mt-1">
-                Better{'\n'}Investments
-              </Text>
-            </View>
-          </View>
-        </TouchableWithoutFeedback>
-
-        {/* Terms & Conditions Footer */}
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <View className="mt-2.5 items-center">
-            <Text className="text-[9px] text-slate-400 text-center leading-relaxed">
-              By continuing, you agree to our{' '}
-              <Text className="text-emerald-600 font-semibold underline">Terms & Conditions</Text>
-              {' '}and{' '}
-              <Text className="text-emerald-600 font-semibold underline">Privacy Policy</Text>.
+        <View className="flex-row items-center justify-between space-x-2">
+          {/* Badge 1: Verified Properties */}
+          <View className="flex-1 bg-emerald-50/70 border border-emerald-100/70 rounded-2xl p-2 items-center mr-1 shadow-2xs">
+            <ShieldCheck size={18} color="#10b981" />
+            <Text className="text-[10px] font-bold text-slate-800 text-center leading-tight mt-1">
+              Verified{'\n'}Properties
             </Text>
           </View>
-        </TouchableWithoutFeedback>
+
+          {/* Badge 2: Trusted Brokers */}
+          <View className="flex-1 bg-emerald-50/70 border border-emerald-100/70 rounded-2xl p-2 items-center mx-1 shadow-2xs">
+            <Building2 size={18} color="#10b981" />
+            <Text className="text-[10px] font-bold text-slate-800 text-center leading-tight mt-1">
+              Trusted{'\n'}Brokers
+            </Text>
+          </View>
+
+          {/* Badge 3: Better Investments */}
+          <View className="flex-1 bg-emerald-50/70 border border-emerald-100/70 rounded-2xl p-2 items-center ml-1 shadow-2xs">
+            <TrendingUp size={18} color="#10b981" />
+            <Text className="text-[10px] font-bold text-slate-800 text-center leading-tight mt-1">
+              Better{'\n'}Investments
+            </Text>
+          </View>
+        </View>
+
+        {/* Terms & Conditions Footer */}
+        <View className="mt-2.5 items-center">
+          <Text className="text-[9px] text-slate-400 text-center leading-relaxed">
+            By continuing, you agree to our{' '}
+            <Text className="text-emerald-600 font-semibold underline">Terms & Conditions</Text>
+            {' '}and{' '}
+            <Text className="text-emerald-600 font-semibold underline">Privacy Policy</Text>.
+          </Text>
+        </View>
       </View>
+        </View>
+      </TouchableWithoutFeedback>
     </KeyboardAvoidingView>
   );
 };

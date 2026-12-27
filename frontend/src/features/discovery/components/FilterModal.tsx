@@ -44,6 +44,7 @@ interface FilterModalProps {
   onApplyFilters: (filters: FilterState) => void;
   onResetFilters: () => void;
   allProperties?: Property[];
+  cities?: string[];
 }
 
 const PROPERTY_TYPES = [
@@ -226,6 +227,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
   onApplyFilters,
   onResetFilters,
   allProperties = [],
+  cities,
 }) => {
   const insets = useSafeAreaInsets();
   const [localFilters, setLocalFilters] = useState<FilterState>(filters);
@@ -271,9 +273,9 @@ export const FilterModal: React.FC<FilterModalProps> = ({
       const search = (localFilters.searchQuery || '').trim().toLowerCase();
       const matchesSearch =
         !search ||
-        [property.title, property.location, property.city, property.builderName].some((value) =>
-          value.toLowerCase().includes(search)
-        );
+        [property.title, property.location, property.city, property.builderName]
+          .filter((val): val is string => Boolean(val))
+          .some((value) => value.toLowerCase().includes(search));
 
       const cityMatch =
         localFilters.city === 'All Cities' ||
@@ -293,14 +295,15 @@ export const FilterModal: React.FC<FilterModalProps> = ({
         (localFilters.maxRent == null || property.rent <= localFilters.maxRent);
 
       const areaMatch =
-        (localFilters.minArea == null || property.areaSqft >= localFilters.minArea) &&
-        (localFilters.maxArea == null || property.areaSqft <= localFilters.maxArea);
+        (localFilters.minArea == null || (property.areaSqft != null && property.areaSqft >= localFilters.minArea)) &&
+        (localFilters.maxArea == null || (property.areaSqft != null && property.areaSqft <= localFilters.maxArea));
 
       const amenitiesMatch =
         localFilters.selectedAmenities.length === 0 ||
-        localFilters.selectedAmenities.every((item) =>
-          property.amenities.some((a) => a.toLowerCase().includes(item.toLowerCase()))
-        );
+        (property.amenities != null &&
+          localFilters.selectedAmenities.every((item) =>
+            property.amenities!.some((a) => a.toLowerCase().includes(item.toLowerCase()))
+          ));
 
       return (
         property.status === 'ACTIVE' &&
@@ -399,7 +402,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
               className="flex-row items-center justify-between bg-slate-100/70 rounded-2xl px-4 py-3.5 border border-slate-200/40"
             >
               <Text className="text-sm font-semibold text-slate-900">
-                {localFilters.city || 'New Delhi, India'}
+                {localFilters.city || 'All Cities'}
               </Text>
               <ChevronRight size={18} color="#64748b" />
             </TouchableOpacity>
@@ -407,8 +410,9 @@ export const FilterModal: React.FC<FilterModalProps> = ({
             <LocationPickerModal
               visible={showLocationPicker}
               onClose={() => setShowLocationPicker(false)}
-              selectedCity={localFilters.city || 'New Delhi, India'}
+              selectedCity={localFilters.city || 'All Cities'}
               onSelectCity={(city) => setLocalFilters({ ...localFilters, city })}
+              cities={cities}
             />
           </View>
 
