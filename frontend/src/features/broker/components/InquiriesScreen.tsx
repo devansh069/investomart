@@ -290,6 +290,11 @@ export const InquiriesScreen: React.FC<InquiriesScreenProps> = ({
                   </View>
                 </View>
 
+                {inq.purpose === 'visit' && (
+                  <Text className="text-xs font-bold text-blue-700 my-1">
+                    Visit requested{inq.visitDate ? ' · ' + inq.visitDate : ''}
+                  </Text>
+                )}
                 {/* Customer Message Body */}
                 <Text className="text-xs text-slate-600 leading-relaxed mb-3">
                   {inq.message}

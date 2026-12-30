@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Alert, Image } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, Alert, Image } from 'react-native';
 import { Property, Inquiry } from '../../../types';
 import type { ProviderListingStatusAction } from '../../../core/api/investormart';
 import { Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
@@ -41,69 +41,78 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   };
 
   return (
-    <ScrollView className="flex-1 bg-slate-50 px-5 pt-3" showsVerticalScrollIndicator={false}>
-      {/* Top Banner / Greeting */}
-      <View className="flex-row justify-between items-center mb-4">
-        <View>
-          <Text className="text-xl font-black text-slate-900">Builder Dashboard</Text>
-          <Text className="text-xs text-slate-500">{builderName}</Text>
-        </View>
+    <FlatList
+      className="flex-1 bg-slate-50 px-5 pt-3"
+      showsVerticalScrollIndicator={false}
+      data={properties}
+      keyExtractor={(item) => item.id}
+      initialNumToRender={4}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      ListHeaderComponent={
+        <>
+          {/* Top Banner / Greeting */}
+          <View className="flex-row justify-between items-center mb-4">
+            <View>
+              <Text className="text-xl font-black text-slate-900">Builder Dashboard</Text>
+              <Text className="text-xs text-slate-500">{builderName}</Text>
+            </View>
 
-        <TouchableOpacity
-          onPress={onOpenAddModal}
-          activeOpacity={0.85}
-          className="bg-slate-950 px-3.5 py-2 rounded-xl flex-row items-center"
-        >
-          <Plus size={15} color="#ffffff" />
-          <Text className="text-white text-xs font-bold ml-1">Add Property</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* KPI Stats Cards */}
-      <View className="flex-row space-x-3 mb-5">
-        <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mr-2">
-          <Text className="text-[11px] font-medium text-slate-500">Total Listed</Text>
-          <Text className="text-2xl font-black text-slate-900 mt-1">{totalListings}</Text>
-          <Text className="text-[10px] text-emerald-600 font-semibold mt-0.5">{activeListings} Active</Text>
-        </View>
-
-        <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mr-2">
-          <Text className="text-[11px] font-medium text-slate-500">Inquiries</Text>
-          <Text className="text-2xl font-black text-slate-950 mt-1">{totalInquiries}</Text>
-          <Text className="text-[10px] text-slate-600 font-semibold mt-0.5">Leads to follow up</Text>
-        </View>
-
-        <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
-          <Text className="text-[11px] font-medium text-slate-500">Occupancy</Text>
-          <Text className="text-2xl font-black text-emerald-600 mt-1">
-            {totalListings > 0 ? Math.round(((totalListings - activeListings) / totalListings) * 100) : 0}%
-          </Text>
-          <Text className="text-[10px] text-slate-500 font-semibold mt-0.5">Rented units</Text>
-        </View>
-      </View>
-
-      <View className="bg-slate-950 rounded-3xl p-4 mb-5 overflow-hidden">
-        <View className="absolute -right-5 -top-5 w-24 h-24 rounded-full bg-amber-400/20" />
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 mr-3">
-            <View className="flex-row items-center"><Crown size={15} color="#fbbf24" /><Text className="ml-1.5 text-xs font-bold text-amber-300">LISTING CAPACITY</Text></View>
-            <Text className="text-white text-lg font-black mt-1">{activeListings} / {listingCapacity} active listings</Text>
-            <Text className="text-slate-300 text-xs mt-1">{remainingFreeSlots} slots left. Approved listings beyond capacity stay on hold until a plan is active.</Text>
+            <TouchableOpacity
+              onPress={onOpenAddModal}
+              activeOpacity={0.85}
+              className="bg-slate-950 px-3.5 py-2 rounded-xl flex-row items-center"
+            >
+              <Plus size={15} color="#ffffff" />
+              <Text className="text-white text-xs font-bold ml-1">Add Property</Text>
+            </TouchableOpacity>
           </View>
-          <View className="bg-white/10 rounded-2xl px-3 py-2"><Text className="text-white text-xs font-bold">Plan</Text><Text className="text-amber-300 text-[10px] font-semibold">Add slots</Text></View>
-        </View>
-        {pausedListings > 0 && <Text className="mt-3 text-[11px] font-semibold text-amber-200">{pausedListings} listing{pausedListings === 1 ? '' : 's'} paused or expired - continue them when capacity is available.</Text>}
-      </View>
 
-      {/* Property Listings Management Header */}
-      <View className="flex-row justify-between items-center mb-3">
-        <Text className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-          Your Property Listings ({properties.length})
-        </Text>
-      </View>
+          {/* KPI Stats Cards */}
+          <View className="flex-row space-x-3 mb-5">
+            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mr-2">
+              <Text className="text-[11px] font-medium text-slate-500">Total Listed</Text>
+              <Text className="text-2xl font-black text-slate-900 mt-1">{totalListings}</Text>
+              <Text className="text-[10px] text-emerald-600 font-semibold mt-0.5">{activeListings} Active</Text>
+            </View>
 
-      {/* List of properties */}
-      {properties.map((prop) => (
+            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mr-2">
+              <Text className="text-[11px] font-medium text-slate-500">Inquiries</Text>
+              <Text className="text-2xl font-black text-slate-950 mt-1">{totalInquiries}</Text>
+              <Text className="text-[10px] text-slate-600 font-semibold mt-0.5">Leads to follow up</Text>
+            </View>
+
+            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+              <Text className="text-[11px] font-medium text-slate-500">Occupancy</Text>
+              <Text className="text-2xl font-black text-emerald-600 mt-1">
+                {totalListings > 0 ? Math.round(((totalListings - activeListings) / totalListings) * 100) : 0}%
+              </Text>
+              <Text className="text-[10px] text-slate-500 font-semibold mt-0.5">Rented units</Text>
+            </View>
+          </View>
+
+          <View className="bg-slate-950 rounded-3xl p-4 mb-5 overflow-hidden">
+            <View className="absolute -right-5 -top-5 w-24 h-24 rounded-full bg-amber-400/20" />
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1 mr-3">
+                <View className="flex-row items-center"><Crown size={15} color="#fbbf24" /><Text className="ml-1.5 text-xs font-bold text-amber-300">LISTING CAPACITY</Text></View>
+                <Text className="text-white text-lg font-black mt-1">{activeListings} / {listingCapacity} active listings</Text>
+                <Text className="text-slate-300 text-xs mt-1">{remainingFreeSlots} slots left. Approved listings beyond capacity stay on hold until a plan is active.</Text>
+              </View>
+              <View className="bg-white/10 rounded-2xl px-3 py-2"><Text className="text-white text-xs font-bold">Plan</Text><Text className="text-amber-300 text-[10px] font-semibold">Add slots</Text></View>
+            </View>
+            {pausedListings > 0 && <Text className="mt-3 text-[11px] font-semibold text-amber-200">{pausedListings} listing{pausedListings === 1 ? '' : 's'} paused or expired - continue them when capacity is available.</Text>}
+          </View>
+
+          {/* Property Listings Management Header */}
+          <View className="flex-row justify-between items-center mb-3">
+            <Text className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+              Your Property Listings ({properties.length})
+            </Text>
+          </View>
+        </>
+      }
+      renderItem={({ item: prop }) => (
         <View
           key={prop.id}
           className="bg-white rounded-2xl p-4 border border-slate-200/80 mb-3.5 shadow-xs"
@@ -202,9 +211,8 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
             </TouchableOpacity>
           </View>
         </View>
-      ))}
-
-      <View className="h-10" />
-    </ScrollView>
+      )}
+      ListFooterComponent={<View className="h-10" />}
+    />
   );
 };

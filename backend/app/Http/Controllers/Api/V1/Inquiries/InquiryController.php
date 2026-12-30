@@ -21,6 +21,8 @@ class InquiryController extends ApiController
             'channel' => ['required', Rule::in(['form', 'whatsapp', 'call'])], 'name' => ['nullable', 'string', 'max:120'],
             'phone' => ['nullable', 'string', 'max:20'], 'email' => ['nullable', 'email:rfc', 'max:160'],
             'message' => ['nullable', 'string', 'max:5000'], 'move_in_date' => ['nullable', 'string', 'max:64'], 'metadata' => ['nullable', 'array'],
+            'metadata.purpose' => ['sometimes', Rule::in(['enquiry', 'visit'])],
+            'metadata.visit_date' => ['required_if:metadata.purpose,visit', 'nullable', 'date_format:Y-m-d', 'after_or_equal:'.now('Asia/Kolkata')->toDateString()],
         ]);
         $listing = $catalogue->find($validated['listing_source'], $validated['listing_id']);
         if ($listing === null) {
@@ -63,6 +65,8 @@ class InquiryController extends ApiController
             'id' => $inquiry->id, 'listing_source' => $inquiry->listing_source, 'listing_id' => $inquiry->listing_id,
             'channel' => $inquiry->channel, 'status' => strtoupper($inquiry->status), 'customer_name' => $inquiry->client_name,
             'customer_phone' => $inquiry->client_phone, 'customer_email' => $inquiry->client_email, 'message' => $inquiry->message,
+            'purpose' => $inquiry->metadata['purpose'] ?? null,
+            'visit_date' => $inquiry->metadata['visit_date'] ?? null,
             'move_in_date' => $inquiry->move_in_date, 'created_at' => $inquiry->created_at?->toIso8601String(),
             'property' => $listing,
         ];

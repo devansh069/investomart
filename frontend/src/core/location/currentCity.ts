@@ -1,4 +1,24 @@
 import * as Location from 'expo-location';
+import { apiRequest } from '../api/client';
+import { readSession } from '../auth/session';
+
+let pendingSync = Promise.resolve();
+
+export function syncLocationPermission() {
+  // Serialize foreground checks and prompt results so an older status cannot arrive last.
+  pendingSync = pendingSync.then(async () => {
+    const session = await readSession();
+    if (!session) return;
+    const { status } = await Location.getForegroundPermissionsAsync();
+    await apiRequest('me/location-permission', {
+      method: 'PUT',
+      accessToken: session.accessToken,
+      body: { location_permission: status },
+    });
+  }).catch(() => {
+    // Retry on the next foreground check without blocking city selection.
+  });
+}
 
 const CITY_ALIASES: Record<string, string> = {
   'new delhi': 'Delhi',
@@ -35,6 +55,7 @@ function normalizeCityName(raw: string, availableCities?: string[]): string {
 export async function detectCurrentCity(availableCities?: string[]): Promise<string | null> {
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
+    syncLocationPermission();
     if (status !== 'granted') {
       return null;
     }

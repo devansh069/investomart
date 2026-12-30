@@ -1,347 +1,135 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  Modal,
-  ScrollView,
-  TextInput,
-  LayoutChangeEvent,
-  PanResponder,
-  Platform,
-  StatusBar,
-} from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, TouchableOpacity, Modal, ScrollView, TextInput, Platform, StatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  ArrowLeft,
-  Search,
-  MapPin,
-  Home,
-  Building2,
-  Warehouse,
-  Trees,
-  DoorOpen,
-  Wallet,
-  BedDouble,
-  Bath,
-  Maximize2,
-  Star,
-  Car,
-  Sofa,
-  Building,
-  ShieldCheck,
-  Plus,
-  ChevronRight,
-  X,
-} from 'lucide-react-native';
-import { FilterState, Property } from '../../../types';
+import { ArrowLeft, Search, MapPin, ChevronRight, X } from 'lucide-react-native';
+import type { FilterState, Property } from '../../../types';
 import { LocationPickerModal } from '../../../shared/components/LocationPickerModal';
+import { areaUnit, bedrooms, defaultFilters, DETAIL_LABELS, filterProperties, options, propertyTypes } from '../filters';
 
 interface FilterModalProps {
   visible: boolean;
   onClose: () => void;
   filters: FilterState;
   onApplyFilters: (filters: FilterState) => void;
-  onResetFilters: () => void;
-  allProperties?: Property[];
+  allProperties: Property[];
   cities?: string[];
+  savedIds?: string[];
 }
 
-const PROPERTY_TYPES = [
-  { id: 'Apartment', label: 'Apartment', Icon: Building2 },
-  { id: 'Villa', label: 'Villa', Icon: Home },
-  { id: 'Bungalow', label: 'Bungalow', Icon: Warehouse },
-  { id: 'Plot', label: 'Plot', Icon: Trees },
-  { id: 'Studio', label: 'Studio', Icon: DoorOpen },
-];
-
-const BEDROOM_OPTIONS = [
-  { label: 'Any', value: null },
-  { label: '1', value: 1 },
-  { label: '2', value: 2 },
-  { label: '3', value: 3 },
-  { label: '4+', value: 4 },
-];
-
-const BATHROOM_OPTIONS = [
-  { label: 'Any', value: null },
-  { label: '1', value: 1 },
-  { label: '2', value: 2 },
-  { label: '3', value: 3 },
-  { label: '4+', value: 4 },
-];
-
-const INITIAL_AMENITIES = [
-  { name: 'Parking', Icon: Car },
-  { name: 'Furnished', Icon: Sofa },
-  { name: 'Lift', Icon: Building },
-  { name: 'Security', Icon: ShieldCheck },
-];
-
-const MORE_AMENITIES = [
-  'Power Backup',
-  'Swimming Pool',
-  'Clubhouse & Gym',
-  'EV Charging Station',
-  'Private Garden',
-  'Pet Friendly',
-  'High Speed WiFi',
-  'CCTV Surveillance',
-];
-
-interface SliderProps {
-  min: number;
-  max: number;
-  low: number;
-  high: number;
-  step?: number;
-  leftLabel: string;
-  rightLabel: string;
-  onChange: (low: number, high: number) => void;
-}
-
-const PanResponderRangeSlider: React.FC<SliderProps> = ({
-  min,
-  max,
-  low,
-  high,
-  step = 1000,
-  leftLabel,
-  rightLabel,
-  onChange,
-}) => {
-  const [trackWidth, setTrackWidth] = useState<number>(300);
-  const activeThumbRef = useRef<'low' | 'high' | null>(null);
-  const initialValuesRef = useRef<{ low: number; high: number }>({ low, high });
-
-  useEffect(() => {
-    initialValuesRef.current = { low, high };
-  }, [low, high]);
-
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onStartShouldSetPanResponderCapture: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponderCapture: () => true,
-        onPanResponderGrant: (evt) => {
-          const touchX = evt.nativeEvent.locationX;
-          const width = trackWidth || 300;
-          const currentLow = initialValuesRef.current.low;
-          const currentHigh = initialValuesRef.current.high;
-
-          const lowX = ((currentLow - min) / (max - min)) * width;
-          const highX = ((currentHigh - min) / (max - min)) * width;
-
-          const distToLow = Math.abs(touchX - lowX);
-          const distToHigh = Math.abs(touchX - highX);
-
-          if (distToLow <= distToHigh) {
-            activeThumbRef.current = 'low';
-          } else {
-            activeThumbRef.current = 'high';
-          }
-        },
-        onPanResponderMove: (_, gestureState) => {
-          const width = trackWidth || 300;
-          const deltaRatio = gestureState.dx / width;
-          const deltaVal = deltaRatio * (max - min);
-
-          const startLow = initialValuesRef.current.low;
-          const startHigh = initialValuesRef.current.high;
-
-          if (activeThumbRef.current === 'low') {
-            let nextLow = Math.round((startLow + deltaVal) / step) * step;
-            nextLow = Math.max(min, Math.min(startHigh - step, nextLow));
-            onChange(nextLow, startHigh);
-          } else if (activeThumbRef.current === 'high') {
-            let nextHigh = Math.round((startHigh + deltaVal) / step) * step;
-            nextHigh = Math.min(max, Math.max(startLow + step, nextHigh));
-            onChange(startLow, nextHigh);
-          }
-        },
-        onPanResponderRelease: () => {
-          activeThumbRef.current = null;
-        },
-        onPanResponderTerminate: () => {
-          activeThumbRef.current = null;
-        },
-      }),
-    [min, max, step, trackWidth, onChange]
-  );
-
-  const lowPercent = Math.max(0, Math.min(100, ((low - min) / (max - min)) * 100));
-  const highPercent = Math.max(0, Math.min(100, ((high - min) / (max - min)) * 100));
-
+function Choices({ title, values, selected, onSelect }: {
+  title: string;
+  values: string[];
+  selected?: string | string[];
+  onSelect: (value: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (!values.length) return null;
+  const active = (value: string) => Array.isArray(selected) ? selected.includes(value) : selected === value;
+  const shown = expanded ? values : values.filter((v, i) => i < 6 || active(v));
   return (
-    <View className="mb-4">
-      {/* Interactive Slider Track Container */}
-      <View
-        {...panResponder.panHandlers}
-        onLayout={(e: LayoutChangeEvent) => setTrackWidth(e.nativeEvent.layout.width)}
-        className="h-12 justify-center py-2 relative"
-      >
-        {/* Track Line */}
-        <View className="h-1.5 bg-slate-200 rounded-full w-full relative justify-center">
-          {/* Filled Range Bar */}
-          <View
-            className="absolute h-1.5 bg-slate-950 rounded-full"
-            style={{
-              left: `${lowPercent}%`,
-              width: `${Math.max(1, highPercent - lowPercent)}%`,
-            }}
-          />
-
-          {/* Left Knob */}
-          <View
-            className="w-7 h-7 rounded-full bg-white border-2 border-slate-950 shadow-md absolute -top-2.5 items-center justify-center"
-            style={{ left: `${lowPercent}%`, transform: [{ translateX: -14 }] }}
+    <View className="mb-5">
+      <Text className="text-sm font-bold text-slate-900 mb-2">{title}</Text>
+      <View className="flex-row flex-wrap gap-2">
+        {shown.map(value => (
+          <TouchableOpacity
+            key={value}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active(value) }}
+            onPress={() => onSelect(value)}
+            className={active(value) ? 'rounded-2xl bg-slate-950 px-4 py-3' : 'rounded-2xl bg-slate-100 px-4 py-3'}
           >
-            <View className="w-2 h-2 rounded-full bg-slate-950" />
-          </View>
-
-          {/* Right Knob */}
-          <View
-            className="w-7 h-7 rounded-full bg-white border-2 border-slate-950 shadow-md absolute -top-2.5 items-center justify-center"
-            style={{ left: `${highPercent}%`, transform: [{ translateX: -14 }] }}
-          >
-            <View className="w-2 h-2 rounded-full bg-slate-950" />
-          </View>
-        </View>
-      </View>
-
-      {/* Range Labels Below Track */}
-      <View className="flex-row justify-between items-center -mt-1">
-        <Text className="text-xs font-bold text-slate-800">{leftLabel}</Text>
-        <Text className="text-xs font-bold text-slate-800">{rightLabel}</Text>
+            <Text className={active(value) ? 'text-white font-semibold text-sm' : 'text-slate-800 text-sm'}>{value}</Text>
+          </TouchableOpacity>
+        ))}
+        {(expanded || shown.length < values.length) && (
+          <TouchableOpacity onPress={() => setExpanded(!expanded)} className="p-3">
+            <Text className="text-blue-700 font-semibold">{expanded ? 'Show less' : '+ ' + (values.length - shown.length) + ' more'}</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
-};
+}
 
-export const FilterModal: React.FC<FilterModalProps> = ({
-  visible,
-  onClose,
-  filters,
-  onApplyFilters,
-  onResetFilters,
-  allProperties = [],
-  cities,
-}) => {
+function Range({ title, low, high, onChange }: {
+  title: string;
+  low?: number | null;
+  high?: number | null;
+  onChange: (low: number | null, high: number | null) => void;
+}) {
+  const [inputs, setInputs] = useState([String(low ?? ''), String(high ?? '')]);
+  return (
+    <View className="mb-5">
+      <Text className="text-sm font-bold text-slate-900 mb-2">{title}</Text>
+      <View className="flex-row gap-3">
+        {['Minimum', 'Maximum'].map((label, index) => (
+          <TextInput
+            key={label}
+            accessibilityLabel={title + ' ' + label}
+            className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-slate-900"
+            keyboardType="decimal-pad"
+            placeholder={label}
+            placeholderTextColor="#64748b"
+            value={inputs[index]}
+            onChangeText={raw => {
+              const text = raw.replace(/,/g, '');
+              if (!/^\d{0,15}(?:\.\d{0,4})?$/.test(text)) return;
+              const next = [...inputs];
+              next[index] = text === '.' ? '0.' : text;
+              setInputs(next);
+              const [min, max] = next.map(v => v === '' ? null : Number(v));
+              onChange(min, max);
+            }}
+          />
+        ))}
+      </View>
+      {low != null && high != null && low > high && (
+        <Text className="text-red-600 mt-2">Minimum must be at or below maximum.</Text>
+      )}
+    </View>
+  );
+}
+
+export function FilterModal({ visible, onClose, filters, onApplyFilters, allProperties, cities, savedIds }: FilterModalProps) {
   const insets = useSafeAreaInsets();
-  const [localFilters, setLocalFilters] = useState<FilterState>(filters);
+  const [localFilters, setLocalFilters] = useState(filters);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
-  const [showMoreAmenities, setShowMoreAmenities] = useState(false);
+  const [more, setMore] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const f = localFilters;
+  const update = (change: Partial<FilterState>) => setLocalFilters(prev => ({ ...prev, ...change }));
 
-  useEffect(() => {
-    setLocalFilters(filters);
-  }, [filters, visible]);
+  const choices = useMemo(() => {
+    const rows = allProperties.filter(p => p.status === 'ACTIVE');
+    const keys = new Set(rows.flatMap(p => Object.keys(p.extraDetails ?? {})));
+    return {
+      cities: options([...(cities ?? []), ...rows.map(p => p.city)]),
+      types: propertyTypes(rows),
+      listing: options(rows.map(p => p.listingType)),
+      bhk: options(rows.map(p => bedrooms(p)?.toString())),
+      baths: options(rows.map(p => p.bathrooms?.toString())),
+      furnishing: options(rows.map(p => p.furnishing)),
+      providers: options(rows.map(p => p.builderType)),
+      units: options(['sq ft', ...rows.filter(p => p.areaSqft).map(p => areaUnit(p.areaUnit))]),
+      amenities: options(rows.flatMap(p => p.amenities ?? [])),
+      deposit: rows.some(p => p.deposit),
+      verified: rows.some(p => p.builderVerified),
+      video: rows.some(p => p.videoUrl),
+      details: [...keys].map(key => ({ key, values: options(rows.map(p => p.extraDetails?.[key])) })),
+    };
+  }, [allProperties, cities]);
 
-  const minBudget = localFilters.minRent ?? 5000;
-  const maxBudget = localFilters.maxRent ?? 200000;
-
-  const minArea = localFilters.minArea ?? 500;
-  const maxArea = localFilters.maxArea ?? 5000;
-
-  const formatCurrency = (val: number) => {
-    if (val >= 100000) {
-      return `₹${(val / 100000).toFixed(val % 100000 === 0 ? 0 : 1)} Lakh`;
-    }
-    return `₹${val.toLocaleString('en-IN')}`;
-  };
-
-  const toggleAmenity = (amenityName: string) => {
-    const exists = localFilters.selectedAmenities.includes(amenityName);
-    if (exists) {
-      setLocalFilters({
-        ...localFilters,
-        selectedAmenities: localFilters.selectedAmenities.filter((a) => a !== amenityName),
-      });
-    } else {
-      setLocalFilters({
-        ...localFilters,
-        selectedAmenities: [...localFilters.selectedAmenities, amenityName],
-      });
-    }
-  };
-
-  const matchingCount = useMemo(() => {
-    if (!allProperties || allProperties.length === 0) return 1230;
-
-    const matches = allProperties.filter((property) => {
-      const search = (localFilters.searchQuery || '').trim().toLowerCase();
-      const matchesSearch =
-        !search ||
-        [property.title, property.location, property.city, property.builderName]
-          .filter((val): val is string => Boolean(val))
-          .some((value) => value.toLowerCase().includes(search));
-
-      const cityMatch =
-        localFilters.city === 'All Cities' ||
-        localFilters.city === 'New Delhi, India' ||
-        property.city.toLowerCase() === localFilters.city.toLowerCase() ||
-        localFilters.city.toLowerCase().includes(property.city.toLowerCase());
-
-      const typeMatch =
-        localFilters.propertyType === 'All' ||
-        property.type.toLowerCase() === localFilters.propertyType.toLowerCase() ||
-        (localFilters.propertyType === 'Studio' && property.type.includes('Studio'));
-
-      const bhkMatch = localFilters.bhk === null || property.bhk === localFilters.bhk;
-
-      const rentMatch =
-        (localFilters.minRent == null || property.rent >= localFilters.minRent) &&
-        (localFilters.maxRent == null || property.rent <= localFilters.maxRent);
-
-      const areaMatch =
-        (localFilters.minArea == null || (property.areaSqft != null && property.areaSqft >= localFilters.minArea)) &&
-        (localFilters.maxArea == null || (property.areaSqft != null && property.areaSqft <= localFilters.maxArea));
-
-      const amenitiesMatch =
-        localFilters.selectedAmenities.length === 0 ||
-        (property.amenities != null &&
-          localFilters.selectedAmenities.every((item) =>
-            property.amenities!.some((a) => a.toLowerCase().includes(item.toLowerCase()))
-          ));
-
-      return (
-        property.status === 'ACTIVE' &&
-        matchesSearch &&
-        cityMatch &&
-        typeMatch &&
-        bhkMatch &&
-        rentMatch &&
-        areaMatch &&
-        amenitiesMatch
-      );
-    });
-
-    return matches.length;
-  }, [allProperties, localFilters]);
-
+  const matchingCount = useMemo(() => filterProperties(allProperties, f, savedIds).length, [allProperties, f, savedIds]);
+  const invalid = [[f.minRent, f.maxRent], [f.minArea, f.maxArea], [f.minDeposit, f.maxDeposit]]
+    .some(([low, high]) => low != null && high != null && low > high);
   const handleApply = () => {
-    onApplyFilters(localFilters);
+    onApplyFilters(f);
     onClose();
   };
-
   const handleReset = () => {
-    onResetFilters();
-    setLocalFilters({
-      searchQuery: '',
-      city: 'All Cities',
-      propertyType: 'All',
-      bhk: null,
-      bathrooms: null,
-      minRent: null,
-      maxRent: null,
-      minArea: null,
-      maxArea: null,
-      furnishing: 'All',
-      selectedAmenities: [],
-    });
+    setLocalFilters(defaultFilters);
+    setRevision(n => n + 1);
   };
-
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 44);
   const bottomInset = Math.max(insets.bottom, 16);
 
@@ -369,6 +157,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
         {/* Scrollable Filter Content */}
         <ScrollView
           className="flex-1"
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24 }}
         >
@@ -412,236 +201,57 @@ export const FilterModal: React.FC<FilterModalProps> = ({
               onClose={() => setShowLocationPicker(false)}
               selectedCity={localFilters.city || 'All Cities'}
               onSelectCity={(city) => setLocalFilters({ ...localFilters, city })}
-              cities={cities}
+              cities={choices.cities}
             />
           </View>
 
-          {/* 2. Property Type Section */}
-          <View className="mb-6">
-            <View className="flex-row items-center mb-3">
-              <Home size={18} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-900 ml-2">Property Type</Text>
-            </View>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1 px-1">
-              {PROPERTY_TYPES.map(({ id, label, Icon }) => {
-                const isSelected = localFilters.propertyType === id;
-                return (
-                  <TouchableOpacity
-                    key={id}
-                    onPress={() => setLocalFilters({ ...localFilters, propertyType: id })}
-                    activeOpacity={0.8}
-                    className={`w-20 h-20 rounded-2xl items-center justify-center mr-2.5 border ${
-                      isSelected
-                        ? 'bg-slate-950 border-slate-950'
-                        : 'bg-slate-100/70 border-slate-200/30'
-                    }`}
-                  >
-                    <Icon size={20} color={isSelected ? '#ffffff' : '#1e293b'} />
-                    <Text
-                      className={`text-xs font-semibold mt-1.5 ${
-                        isSelected ? 'text-white' : 'text-slate-800'
-                      }`}
-                    >
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* 3. Budget (Per Month) Section */}
-          <View className="mb-6">
-            <View className="flex-row items-center mb-2">
-              <Wallet size={18} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-900 ml-2">Budget (Per Month)</Text>
-            </View>
-
-            <PanResponderRangeSlider
-              min={5000}
-              max={200000}
-              low={minBudget}
-              high={maxBudget}
-              step={5000}
-              leftLabel={formatCurrency(minBudget)}
-              rightLabel={`${formatCurrency(maxBudget)}+`}
-              onChange={(low, high) =>
-                setLocalFilters({ ...localFilters, minRent: low, maxRent: high })
-              }
-            />
-          </View>
-
-          {/* 4. Bedrooms Section */}
-          <View className="mb-6">
-            <View className="flex-row items-center mb-3">
-              <BedDouble size={18} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-900 ml-2">Bedrooms</Text>
-            </View>
-
-            <View className="flex-row space-x-2">
-              {BEDROOM_OPTIONS.map((opt) => {
-                const isSelected = localFilters.bhk === opt.value;
-                return (
-                  <TouchableOpacity
-                    key={opt.label}
-                    onPress={() => setLocalFilters({ ...localFilters, bhk: opt.value })}
-                    activeOpacity={0.8}
-                    className={`flex-1 py-3 rounded-2xl items-center justify-center border mr-2 ${
-                      isSelected
-                        ? 'bg-slate-950 border-slate-950'
-                        : 'bg-slate-100/70 border-transparent'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-bold ${
-                        isSelected ? 'text-white' : 'text-slate-800'
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* 5. Bathrooms Section */}
-          <View className="mb-6">
-            <View className="flex-row items-center mb-3">
-              <Bath size={18} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-900 ml-2">Bathrooms</Text>
-            </View>
-
-            <View className="flex-row space-x-2">
-              {BATHROOM_OPTIONS.map((opt) => {
-                const isSelected = localFilters.bathrooms === opt.value;
-                return (
-                  <TouchableOpacity
-                    key={opt.label}
-                    onPress={() => setLocalFilters({ ...localFilters, bathrooms: opt.value })}
-                    activeOpacity={0.8}
-                    className={`flex-1 py-3 rounded-2xl items-center justify-center border mr-2 ${
-                      isSelected
-                        ? 'bg-slate-950 border-slate-950'
-                        : 'bg-slate-100/70 border-transparent'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-bold ${
-                        isSelected ? 'text-white' : 'text-slate-800'
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* 6. Area (sq.ft) Section */}
-          <View className="mb-6">
-            <View className="flex-row items-center mb-2">
-              <Maximize2 size={18} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-900 ml-2">Area (sq.ft)</Text>
-            </View>
-
-            <PanResponderRangeSlider
-              min={500}
-              max={5000}
-              low={minArea}
-              high={maxArea}
-              step={250}
-              leftLabel={`${minArea.toLocaleString()} sq.ft`}
-              rightLabel={`${maxArea.toLocaleString()}+ sq.ft`}
-              onChange={(low, high) =>
-                setLocalFilters({ ...localFilters, minArea: low, maxArea: high })
-              }
-            />
-          </View>
-
-          {/* 7. Amenities Section */}
-          <View className="mb-6">
-            <View className="flex-row items-center mb-3">
-              <Star size={18} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-900 ml-2">Amenities</Text>
-            </View>
-
-            <View className="flex-row flex-wrap items-center">
-              {INITIAL_AMENITIES.map(({ name, Icon }) => {
-                const isSelected = localFilters.selectedAmenities.includes(name);
-                return (
-                  <TouchableOpacity
-                    key={name}
-                    onPress={() => toggleAmenity(name)}
-                    activeOpacity={0.8}
-                    className={`flex-row items-center px-4 py-2.5 rounded-2xl mr-2 mb-2 border ${
-                      isSelected
-                        ? 'bg-slate-950 border-slate-950'
-                        : 'bg-slate-100/70 border-slate-200/30'
-                    }`}
-                  >
-                    <Icon size={16} color={isSelected ? '#ffffff' : '#1e293b'} />
-                    <Text
-                      className={`text-xs font-semibold ml-2 ${
-                        isSelected ? 'text-white' : 'text-slate-800'
-                      }`}
-                    >
-                      {name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-
-              <TouchableOpacity
-                onPress={() => setShowMoreAmenities(!showMoreAmenities)}
-                activeOpacity={0.8}
-                className={`flex-row items-center px-4 py-2.5 rounded-2xl mb-2 border ${
-                  showMoreAmenities
-                    ? 'bg-slate-950 border-slate-950'
-                    : 'bg-slate-100/70 border-slate-200/30'
-                }`}
-              >
-                <Plus size={16} color={showMoreAmenities ? '#ffffff' : '#1e293b'} />
-                <Text
-                  className={`text-xs font-semibold ml-1.5 ${
-                    showMoreAmenities ? 'text-white' : 'text-slate-800'
-                  }`}
-                >
-                  More
+          <View key={revision}>
+            <Choices title="Listing Type" values={['All', ...choices.listing]} selected={f.listingType ?? 'All'}
+              onSelect={listingType => update({ listingType })} />
+            <Choices title="Property Type" values={['All', ...choices.types]} selected={f.propertyType}
+              onSelect={propertyType => update({ propertyType })} />
+            <Range title={f.listingType === 'Rent' ? 'Monthly Rent (₹)' : f.listingType === 'Sale' ? 'Sale Price (₹)' : 'Sale Price or Monthly Rent (₹)'}
+              low={f.minRent} high={f.maxRent} onChange={(minRent, maxRent) => update({ minRent, maxRent })} />
+            {choices.deposit && (
+              <Range title="Deposit (₹)" low={f.minDeposit} high={f.maxDeposit}
+                onChange={(minDeposit, maxDeposit) => update({ minDeposit, maxDeposit })} />
+            )}
+            <Choices title="Bedrooms (BHK)" values={['Any', ...choices.bhk]} selected={f.bhk?.toString() ?? 'Any'}
+              onSelect={v => update({ bhk: v === 'Any' ? null : Number(v) })} />
+            <Choices title="Bathrooms" values={['Any', ...choices.baths]} selected={f.bathrooms?.toString() ?? 'Any'}
+              onSelect={v => update({ bathrooms: v === 'Any' ? null : Number(v) })} />
+            <Choices title="Area Unit" values={choices.units} selected={f.areaUnit ?? 'sq ft'}
+              onSelect={areaUnit => update({ areaUnit })} />
+            <Range title={'Area (' + (f.areaUnit ?? 'sq ft') + ')'} low={f.minArea} high={f.maxArea}
+              onChange={(minArea, maxArea) => update({ minArea, maxArea })} />
+            <Choices title="Furnishing" values={['All', ...choices.furnishing]} selected={f.furnishing}
+              onSelect={furnishing => update({ furnishing })} />
+            <Choices title="Amenities · Must have all selected" values={choices.amenities} selected={f.selectedAmenities}
+              onSelect={item => update({ selectedAmenities: f.selectedAmenities.includes(item)
+                ? f.selectedAmenities.filter(a => a !== item) : [...f.selectedAmenities, item] })} />
+            <Choices title="Listed By" values={['All', ...choices.providers]} selected={f.providerType ?? 'All'}
+              onSelect={providerType => update({ providerType })} />
+            <Choices title="Listing Features"
+              values={[...(choices.verified ? ['Verified provider'] : []), ...(choices.video ? ['Video tour'] : [])]}
+              selected={[f.verifiedOnly ? 'Verified provider' : '', f.videoOnly ? 'Video tour' : '']}
+              onSelect={item => update(item === 'Video tour' ? { videoOnly: !f.videoOnly } : { verifiedOnly: !f.verifiedOnly })} />
+            {choices.details.length > 0 && (
+              <TouchableOpacity onPress={() => setMore(!more)} className="py-4 border-t border-slate-200">
+                <Text className="font-bold text-slate-900">
+                  {more ? 'Hide property details' : 'More property details'} ({Object.keys(f.details ?? {}).length} selected)
                 </Text>
               </TouchableOpacity>
-            </View>
-
-            {/* Extra Amenities Toggle */}
-            {showMoreAmenities && (
-              <View className="mt-2 p-3 bg-slate-50 rounded-2xl flex-row flex-wrap border border-slate-200/60">
-                {MORE_AMENITIES.map((amenity) => {
-                  const isSelected = localFilters.selectedAmenities.includes(amenity);
-                  return (
-                    <TouchableOpacity
-                      key={amenity}
-                      onPress={() => toggleAmenity(amenity)}
-                      className={`px-3 py-2 rounded-xl mr-2 mb-2 border ${
-                        isSelected
-                          ? 'bg-slate-950 border-slate-950'
-                          : 'bg-white border-slate-200'
-                      }`}
-                    >
-                      <Text
-                        className={`text-xs font-semibold ${
-                          isSelected ? 'text-white' : 'text-slate-700'
-                        }`}
-                      >
-                        {isSelected ? '✓ ' : ''}
-                        {amenity}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
             )}
+            {more && choices.details.map(({ key, values }) => (
+              <Choices key={key} title={DETAIL_LABELS[key] || key.replace(/_/g, ' ')}
+                values={values} selected={f.details?.[key]}
+                onSelect={value => {
+                  const details = { ...f.details };
+                  if (details[key] === value) delete details[key];
+                  else details[key] = value;
+                  update({ details });
+                }} />
+            ))}
           </View>
         </ScrollView>
 
@@ -651,16 +261,17 @@ export const FilterModal: React.FC<FilterModalProps> = ({
           className="pt-3 px-5 bg-white border-t border-slate-100 shadow-2xl"
         >
           <TouchableOpacity
+            disabled={invalid}
             onPress={handleApply}
             activeOpacity={0.88}
             className="w-full bg-slate-950 py-4 rounded-full items-center justify-center shadow-md active:opacity-90"
           >
             <Text className="text-white text-base font-bold">
-              Show {matchingCount > 0 ? matchingCount.toLocaleString('en-US') : '1,230'} Properties
+              {invalid ? 'Minimum exceeds maximum' : <>Show {matchingCount.toLocaleString('en-IN')} {matchingCount === 1 ? 'Property' : 'Properties'}</>}
             </Text>
           </TouchableOpacity>
         </View>
       </View>
     </Modal>
   );
-};
+}

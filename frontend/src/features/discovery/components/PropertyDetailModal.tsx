@@ -1,3 +1,4 @@
+import type { StoredSession } from '../../../core/auth/session';
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -13,7 +14,8 @@ import {
   StatusBar,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Property, BuilderProfile } from '../../../types';
+import { RentBookingModal } from '../../booking/components/RentBookingModal';
+import { Property, BuilderProfile, Inquiry } from '../../../types';
 import { BuilderProfileModal } from '../../broker/components/BuilderProfileModal';
 import {
   ArrowLeft,
@@ -36,34 +38,17 @@ import {
   Building,
 } from 'lucide-react-native';
 
+import { DETAIL_LABELS } from '../filters';
+
 const FALLBACK_IMAGE =
   'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1000&q=80';
 
-const DETAIL_LABELS: Record<string, string> = {
-  possession_status: 'Possession',
-  property_age: 'Property Age',
-  floor: 'Floor',
-  balconies: 'Balconies',
-  facing: 'Facing',
-  overlooking: 'Overlooking',
-  ownership: 'Ownership',
-  transaction_type: 'Transaction',
-  parking: 'Parking',
-  booking_amount: 'Booking Amount',
-  price_breakup: 'Price Note',
-  maintenance: 'Maintenance',
-  unit_no: 'Unit No.',
-  flooring: 'Flooring',
-  water_availability: 'Water Supply',
-  electricity_status: 'Electricity',
-  additional_rooms: 'Extra Rooms',
-};
-
 interface PropertyDetailModalProps {
+  account?: Pick<StoredSession['account'], 'name' | 'phone'>;
   property: Property | null;
   visible: boolean;
   onClose: () => void;
-  onApplyRent: (property: Property) => void;
+  onSubmitBooking: (inquiry: Inquiry) => Promise<void>;
   onOpenMessages: () => void;
   onRecordContact?: (property: Property, channel: 'call' | 'whatsapp') => Promise<boolean>;
   isFavorite?: boolean;
@@ -72,10 +57,11 @@ interface PropertyDetailModalProps {
 }
 
 export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
+  account,
   property,
   visible,
   onClose,
-  onApplyRent,
+  onSubmitBooking,
   onOpenMessages,
   onRecordContact,
   isFavorite = false,
@@ -85,9 +71,11 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
   const insets = useSafeAreaInsets();
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
+  const [purpose, setPurpose] = useState<Inquiry['purpose']>();
   const [showBuilderProfile, setShowBuilderProfile] = useState(false);
 
   useEffect(() => {
+    setPurpose(undefined);
     setActiveImageIndex(0);
     setFailedImages({});
   }, [property?.id]);
@@ -606,28 +594,34 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
           style={{ paddingBottom: bottomInset }}
           className="pt-3 px-5 bg-white border-t border-slate-100 shadow-2xl flex-row items-center justify-between"
         >
-          {property.builderPhone ? (
-            <TouchableOpacity
-              onPress={handleCall}
-              activeOpacity={0.8}
-              className="flex-1 bg-white border border-slate-300 py-3.5 px-4 rounded-full flex-row items-center justify-center shadow-2xs active:bg-slate-50 mr-2"
-            >
-              <Phone size={16} color="#0f172a" />
-              <Text className="text-sm font-bold text-slate-950 ml-2">Call</Text>
-            </TouchableOpacity>
-          ) : null}
+          <TouchableOpacity
+            onPress={() => setPurpose('enquiry')}
+            activeOpacity={0.8}
+            className="flex-1 bg-white border border-slate-300 py-3.5 px-2 rounded-full flex-row items-center justify-center mr-2"
+          >
+            <MessageSquare size={16} color="#0f172a" />
+            <Text className="text-sm font-bold text-slate-950 ml-2">Enquire</Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => onApplyRent(property)}
+            onPress={() => setPurpose('visit')}
             activeOpacity={0.88}
-            className="flex-1 bg-slate-950 py-3.5 px-4 rounded-full flex-row items-center justify-center shadow-md active:opacity-90 ml-1"
+            className="flex-1 bg-slate-950 py-3.5 px-2 rounded-full flex-row items-center justify-center ml-1"
           >
             <Calendar size={16} color="#ffffff" />
-            <Text className="text-sm font-bold text-white ml-2">
-              {property.listingType === 'Sale' ? 'Enquire / Visit' : 'Book / Rent Now'}
-            </Text>
+            <Text className="text-sm font-bold text-white ml-2">Book a Visit</Text>
           </TouchableOpacity>
         </View>
+
+        {purpose && (
+          <RentBookingModal
+            account={account}
+            property={property}
+            purpose={purpose}
+            onClose={() => setPurpose(undefined)}
+            onSubmitBooking={onSubmitBooking}
+          />
+        )}
 
         {/* Builder Profile Page Modal */}
         {providerDisplayName ? (

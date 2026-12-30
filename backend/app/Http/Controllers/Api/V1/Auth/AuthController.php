@@ -136,6 +136,16 @@ class AuthController extends ApiController
         return $this->success(['account' => $this->account($request->user())]);
     }
 
+    public function updateLocationPermission(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'location_permission' => ['required', Rule::in(['granted', 'denied', 'undetermined'])],
+        ]);
+        $request->user()->fill($validated)->save();
+
+        return $this->success($validated);
+    }
+
     public function updateMe(Request $request, AccountProvisioner $provisioner): JsonResponse
     {
         /** @var Account $account */

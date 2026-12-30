@@ -69,6 +69,8 @@ export interface Property {
 export type InquiryStatus = 'NEW' | 'SITE_VISIT' | 'CONTACTED' | 'INTERESTED' | 'ACCEPTED';
 
 export interface Inquiry {
+  purpose?: 'enquiry' | 'visit';
+  visitDate?: string;
   id: string;
   /** How the client first contacted the provider for this property. */
   channel?: 'FORM' | 'CALL' | 'WHATSAPP';
@@ -100,6 +102,14 @@ export interface GovtResource {
 }
 
 export interface FilterState {
+  listingType?: string;
+  areaUnit?: string;
+  details?: Record<string, string>;
+  providerType?: string;
+  verifiedOnly?: boolean;
+  videoOnly?: boolean;
+  minDeposit?: number | null;
+  maxDeposit?: number | null;
   searchQuery?: string;
   city: string;
   propertyType: string;

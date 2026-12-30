@@ -39,6 +39,8 @@ export interface ApiListing {
 }
 
 export interface ApiInquiry {
+  purpose?: Inquiry['purpose'];
+  visit_date?: string | null;
   id: string;
   status: string;
   channel: string;
@@ -161,6 +163,8 @@ export function mapInquiry(inquiry: ApiInquiry): Inquiry {
     customerPhone: inquiry.customer_phone || '',
     customerEmail: inquiry.customer_email || '',
     message: inquiry.message || `${inquiry.channel} enquiry`,
+    purpose: inquiry.purpose,
+    visitDate: inquiry.visit_date || undefined,
     moveInDate: inquiry.move_in_date || undefined,
     createdAt: inquiry.created_at || '',
     status: inquiry.status as Inquiry['status'],
@@ -227,7 +231,7 @@ export async function toggleFavorite(token: string, property: Property): Promise
   return response.data.is_favorite;
 }
 
-export async function submitInquiry(token: string, property: Property, payload: { channel: 'form' | 'call' | 'whatsapp'; name?: string; phone?: string; email?: string; message?: string; move_in_date?: string }): Promise<Inquiry> {
+export async function submitInquiry(token: string, property: Property, payload: { channel: 'form' | 'call' | 'whatsapp'; name?: string; phone?: string; email?: string; message?: string; move_in_date?: string; metadata?: { purpose?: Inquiry['purpose']; visit_date?: string } }): Promise<Inquiry> {
   if (!property.source || !property.sourceId) throw new Error('This property cannot receive enquiries.');
   const response = await apiRequest<{ inquiry: ApiInquiry }>('inquiries', {
     method: 'POST', accessToken: token,

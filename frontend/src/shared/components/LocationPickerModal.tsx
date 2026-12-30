@@ -4,7 +4,7 @@ import {
   Text,
   TouchableOpacity,
   Modal,
-  ScrollView,
+  FlatList,
   TextInput,
   ActivityIndicator,
   Platform,
@@ -35,7 +35,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [dbCities, setDbCities] = useState<string[]>(providedCities || []);
   const [isLoadingCities, setIsLoadingCities] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (providedCities && providedCities.length > 0) {
@@ -83,26 +82,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
   const handleUseCurrentLocation = async () => {
     setIsLocating(true);
-    setStatusMessage('Requesting location access...');
-
     const detected = await detectCurrentCity(dbCities);
     setIsLocating(false);
-
-    if (detected) {
-      setStatusMessage(`Located: ${detected}`);
-      setTimeout(() => {
-        onSelectCity(detected);
-        setStatusMessage(null);
-        onClose();
-      }, 350);
-    } else {
-      setStatusMessage('Permission not granted — defaulting to All Cities');
-      setTimeout(() => {
-        onSelectCity('All Cities');
-        setStatusMessage(null);
-        onClose();
-      }, 600);
-    }
+    onSelectCity(detected || 'All Cities');
+    onClose();
   };
 
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 44);
@@ -117,7 +100,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         {/* Modal Top Header */}
         <View className="flex-row items-center justify-between px-5 py-3 border-b border-slate-100">
           <View className="flex-row items-center">
-            <Building2 size={20} color="#0f172a" />
+            {/* <Building2 size={20} color="#0f172a" /> */}
             <Text className="text-base font-bold text-slate-900 ml-2">Select Location</Text>
           </View>
 
@@ -167,9 +150,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </View>
             <View className="ml-3 flex-1">
               <Text className="text-sm font-bold text-blue-900">Use Current Location</Text>
-              <Text className="text-xs text-blue-600 mt-0.5">
-                {statusMessage || 'Detect city using GPS permissions'}
-              </Text>
             </View>
           </TouchableOpacity>
 
@@ -184,8 +164,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
               <Text className="text-xs text-slate-500 mt-2">Loading cities...</Text>
             </View>
           ) : (
-            <ScrollView showsVerticalScrollIndicator={false} className="flex-1">
-              {filteredCities.map((city, index) => {
+            <FlatList
+              className="flex-1"
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              data={filteredCities}
+              keyExtractor={(city) => city}
+              windowSize={5}
+              renderItem={({ item: city, index }) => {
                 const isSelected = selectedCity.toLowerCase() === city.toLowerCase();
                 const isLast = index === filteredCities.length - 1;
                 return (
@@ -217,16 +203,15 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                     {isSelected && <Check size={18} color="#059669" />}
                   </TouchableOpacity>
                 );
-              })}
-
-              {filteredCities.length === 0 && (
+              }}
+              ListEmptyComponent={
                 <View className="items-center py-10">
                   <MapPin size={32} color="#94a3b8" />
                   <Text className="text-sm font-semibold text-slate-700 mt-2">No cities found</Text>
                   <Text className="text-xs text-slate-500 mt-1">Try searching for another city name</Text>
                 </View>
-              )}
-            </ScrollView>
+              }
+            />
           )}
         </View>
       </View>

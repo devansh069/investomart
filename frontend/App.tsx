@@ -1,6 +1,6 @@
 import './global.css';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, AppState, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BrandLogo } from './src/shared/components/BrandLogo';
@@ -14,7 +14,7 @@ import {
   saveSession,
   StoredSession,
 } from './src/core/auth/session';
-import { detectCurrentCity } from './src/core/location/currentCity';
+import { detectCurrentCity, syncLocationPermission } from './src/core/location/currentCity';
 import {
   createProviderListing,
   fetchCities,
@@ -36,7 +36,6 @@ import {
 import { BottomNav, CustomerTabKey, BuilderTabKey } from './src/shared/components/BottomNav';
 import { CustomerHome } from './src/features/discovery/components/CustomerHome';
 import { PropertyDetailModal } from './src/features/discovery/components/PropertyDetailModal';
-import { RentBookingModal } from './src/features/booking/components/RentBookingModal';
 import { FilterModal } from './src/features/discovery/components/FilterModal';
 import { AddPropertyModal, type PropertyListingDraft } from './src/features/broker/components/AddPropertyModal';
 import { BuilderDashboard } from './src/features/broker/components/BuilderDashboard';
@@ -50,21 +49,7 @@ import { OtpLoginScreen, type SignupDetails } from './src/features/auth/componen
 import { RoleSelectionScreen } from './src/features/auth/components/RoleSelectionScreen';
 import { AdminPanelScreen } from './src/features/admin/components/AdminPanelScreen';
 
-const defaultFilters: FilterState = {
-  searchQuery: '',
-  city: 'All Cities',
-  propertyType: 'All',
-  bhk: null,
-  bathrooms: null,
-  // No hidden budget or area limit on first load. The catalogue contains
-  // sale and large-area properties in addition to ordinary rentals.
-  minRent: null,
-  maxRent: null,
-  minArea: null,
-  maxArea: null,
-  furnishing: 'All',
-  selectedAmenities: [],
-};
+import { defaultFilters } from './src/features/discovery/filters';
 
 const guestUser: User = { id: 'guest', name: 'Guest', email: '', phone: '', role: 'customer' };
 
@@ -75,6 +60,15 @@ export default function App() {
 
   // App state
   const [session, setSession] = useState<StoredSession | null>(null);
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    syncLocationPermission();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncLocationPermission();
+    });
+    return () => subscription.remove();
+  }, [session?.accessToken]);
+
   const [currentUser, setCurrentUser] = useState<User>(guestUser);
   const [properties, setProperties] = useState<Property[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
@@ -88,8 +82,8 @@ export default function App() {
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [addPropertyModalVisible, setAddPropertyModalVisible] = useState(false);
   const [detailProperty, setDetailProperty] = useState<Property | null>(null);
-  const [bookingProperty, setBookingProperty] = useState<Property | null>(null);
 
+  const [favoriteSearch, setFavoriteSearch] = useState('');
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [cities, setCities] = useState<string[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
@@ -266,6 +260,7 @@ export default function App() {
     }
     const inquiry = await submitInquiry(session.accessToken, property, {
       channel: 'form', name: newInquiry.customerName, phone: newInquiry.customerPhone,
+      metadata: { purpose: newInquiry.purpose, visit_date: newInquiry.visitDate },
       email: newInquiry.customerEmail, message: newInquiry.message, move_in_date: newInquiry.moveInDate,
     });
     setInquiries((current) => [inquiry, ...current]);
@@ -277,16 +272,38 @@ export default function App() {
     setInquiries((current) => current.map((inq) => (inq.id === id ? { ...inq, status: 'CONTACTED' } : inq)));
   };
 
-  const handleFavorite = async (propertyId: string) => {
+  const pendingFavorites = useRef(new Set<string>());
+  const handleFavorite = useCallback(async (propertyId: string) => {
     const property = properties.find((item) => item.id === propertyId);
     if (!property || !session) {
       Alert.alert('Login required', 'Please log in to save properties to your favourites.');
       setOnboardingStage('otp');
       return;
     }
-    const isFavorite = await toggleFavorite(session.accessToken, property);
-    setFavoriteIds((current) => isFavorite ? [...new Set([...current, propertyId])] : current.filter((id) => id !== propertyId));
-  };
+    const pending = pendingFavorites.current;
+    if (pending.has(propertyId)) return;
+    pending.add(propertyId);
+    const wasFavorite = favoriteIds.includes(propertyId);
+    const setSaved = (saved: boolean) => {
+      if (pending !== pendingFavorites.current) return;
+      setFavoriteIds((current) => {
+        if (current.includes(propertyId) === saved) return current;
+        return saved ? [...current, propertyId] : current.filter((id) => id !== propertyId);
+      });
+    };
+
+    setSaved(!wasFavorite);
+    try {
+      setSaved(await toggleFavorite(session.accessToken, property));
+    } catch {
+      if (pending === pendingFavorites.current) {
+        setSaved(wasFavorite);
+        Alert.alert('Could not update favourites', 'Please try again.');
+      }
+    } finally {
+      pending.delete(propertyId);
+    }
+  }, [favoriteIds, properties, session]);
 
   const handleContact = async (property: Property, channel: 'call' | 'whatsapp'): Promise<boolean> => {
     if (!session) {
@@ -311,6 +328,8 @@ export default function App() {
     await clearSession();
     setSession(null);
     setCurrentUser(guestUser);
+    pendingFavorites.current = new Set();
+    setFavoriteSearch('');
     setFavoriteIds([]);
     setInquiries([]);
     setOnboardingStage('landing');
@@ -333,7 +352,7 @@ export default function App() {
           return (
             <CustomerHome
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
               filters={filters}
               onUpdateFilters={handleUpdateFilters}
@@ -348,7 +367,7 @@ export default function App() {
           return (
             <CustomerHome
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
               filters={filters}
               onUpdateFilters={handleUpdateFilters}
@@ -364,11 +383,10 @@ export default function App() {
           return (
             <CustomerHome
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
-              onOpenFilter={() => setFilterModalVisible(true)}
-              filters={filters}
-              onUpdateFilters={setFilters}
-              onClearFilters={() => setFilters(defaultFilters)}
+              onSelectProperty={setDetailProperty}
+              filters={{ ...defaultFilters, searchQuery: favoriteSearch }}
+              onUpdateFilters={next => setFavoriteSearch(next.searchQuery ?? '')}
+              onClearFilters={() => setFavoriteSearch('')}
               favoriteIds={favoriteIds}
               onToggleFavorite={handleFavorite}
               onGoBack={() => setActiveCustomerTab('home')}
@@ -406,7 +424,7 @@ export default function App() {
               properties={properties}
               inquiries={inquiries}
               onOpenAddModal={() => setAddPropertyModalVisible(true)}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
               builderName={currentUser.companyName || currentUser.name}
@@ -418,7 +436,7 @@ export default function App() {
             <BuilderPropertiesScreen
               properties={properties}
               onOpenAddModal={() => setAddPropertyModalVisible(true)}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
               onBack={() => setActiveBuilderTab('home')}
@@ -440,7 +458,7 @@ export default function App() {
             <InquiriesScreen
               inquiries={inquiries}
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onMarkContacted={handleMarkContacted}
               onOpenChat={(inquiry) => setBuilderActiveChatInquiry(inquiry)}
             />
@@ -456,7 +474,7 @@ export default function App() {
               inquiriesCount={inquiries.length}
               listingCapacity={listingCapacity}
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               favoriteIds={favoriteIds}
               onToggleFavorite={handleFavorite}
             />
@@ -603,13 +621,11 @@ export default function App() {
 
         {/* Property Detail Modal */}
         <PropertyDetailModal
+          account={session?.account}
           property={detailProperty}
           visible={detailProperty !== null}
           onClose={() => setDetailProperty(null)}
-          onApplyRent={(prop) => {
-            setDetailProperty(null);
-            setBookingProperty(prop);
-          }}
+          onSubmitBooking={handleBookingSubmit}
           onOpenMessages={() => {
             setDetailProperty(null);
             setActiveCustomerTab('messages');
@@ -620,31 +636,27 @@ export default function App() {
           allProperties={properties}
         />
 
-        {/* Rent Booking & Payment Gateway Modal */}
-        <RentBookingModal
-          property={bookingProperty}
-          visible={bookingProperty !== null}
-          onClose={() => setBookingProperty(null)}
-          onSubmitBooking={handleBookingSubmit}
-        />
-
         {/* Multi-Parameter Filter Modal */}
-        <FilterModal
-          visible={filterModalVisible}
-          onClose={() => setFilterModalVisible(false)}
-          filters={filters}
-          onApplyFilters={handleUpdateFilters}
-          onResetFilters={() => handleUpdateFilters(defaultFilters)}
-          allProperties={properties}
-          cities={cities}
-        />
+        {filterModalVisible && (
+          <FilterModal
+            visible={filterModalVisible}
+            onClose={() => setFilterModalVisible(false)}
+            filters={filters}
+            onApplyFilters={handleUpdateFilters}
+            savedIds={activeCustomerTab === 'favorites' ? favoriteIds : undefined}
+            allProperties={properties}
+            cities={cities}
+          />
+        )}
 
         {/* Builder Add Property Modal */}
-        <AddPropertyModal
-          visible={addPropertyModalVisible}
-          onClose={() => setAddPropertyModalVisible(false)}
-          onAddProperty={handleAddProperty}
-        />
+        {addPropertyModalVisible && (
+          <AddPropertyModal
+            visible={addPropertyModalVisible}
+            onClose={() => setAddPropertyModalVisible(false)}
+            onAddProperty={handleAddProperty}
+          />
+        )}
         </>}
       </SafeAreaView>
     </SafeAreaProvider>
