@@ -5,9 +5,12 @@ namespace App\Http\Controllers\Api\V1\Inquiries;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Models\Account;
 use App\Models\Inquiry;
+use App\Services\BuilderPush;
 use App\Services\Listings\CatalogueService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class InquiryController extends ApiController
@@ -45,12 +48,64 @@ class InquiryController extends ApiController
             'move_in_date' => $validated['move_in_date'] ?? null, 'metadata' => $metadata,
         ]);
 
+        BuilderPush::inquiry($inquiry, $listing['title']);
+
         return $this->success(['inquiry' => $this->present($inquiry, $listing)], 'Your enquiry has been recorded.', 201);
+    }
+
+    public function mine(Request $request, CatalogueService $catalogue): JsonResponse
+    {
+        $items = Inquiry::select('im_inquiries.*')->selectSub(
+            DB::table('im_inquiry_messages')->select('body')->whereColumn('inquiry_id', 'im_inquiries.id')
+                ->latest('id')->limit(1), 'last_message'
+        )->where('client_account_id', $request->user()->id)->whereNotNull('provider_account_id')
+            ->latest('updated_at')->get();
+
+        return $this->success(['inquiries' => $items->map(fn ($item) => $this->present($item, $catalogue->find($item->listing_source, $item->listing_id)) + ['last_message' => $item->last_message])]);
+    }
+
+    private function thread(Request $request, string $id): Inquiry
+    {
+        $account = $request->user()->id;
+
+        return Inquiry::whereKey($id)->whereNotNull('provider_account_id')
+            ->where(fn ($q) => $q->where('provider_account_id', $account)->orWhere('client_account_id', $account))
+            ->firstOrFail();
+    }
+
+    public function messages(Request $request, string $id): JsonResponse
+    {
+        $thread = $this->thread($request, $id);
+        $messages = DB::table('im_inquiry_messages')->where('inquiry_id', $thread->id)
+            ->orderBy('id')->get()->map(fn ($row) => [
+                'id' => (string) $row->id, 'text' => $row->body,
+                'sender' => $row->sender_id == $request->user()->id ? 'me' : 'other',
+                'time' => Carbon::parse($row->created_at)->toIso8601String(),
+            ]);
+
+        return $this->success(['messages' => $messages]);
+    }
+
+    public function send(Request $request, string $id, CatalogueService $catalogue): JsonResponse
+    {
+        $thread = $this->thread($request, $id);
+        $text = $request->validate(['text' => ['required', 'string', 'max:5000']])['text'];
+        $sender = $request->user()->id;
+        DB::table('im_inquiry_messages')->insert([
+            'inquiry_id' => $id, 'sender_id' => $sender, 'body' => $text, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $thread->touch();
+        if ($sender == $thread->client_account_id) {
+            $listing = $catalogue->find($thread->listing_source, $thread->listing_id);
+            BuilderPush::inquiry($thread, $listing['title'] ?? null, true);
+        }
+
+        return $this->messages($request, $id);
     }
 
     public function providerIndex(Request $request, CatalogueService $catalogue): JsonResponse
     {
-        $inquiries = Inquiry::query()->where('provider_account_id', $request->user()->id)->latest()->get();
+        $inquiries = Inquiry::query()->where('provider_account_id', $request->user()->id)->latest('updated_at')->get();
 
         return $this->success(['inquiries' => $inquiries->map(fn (Inquiry $inquiry) => $this->present($inquiry, $catalogue->find($inquiry->listing_source, $inquiry->listing_id)))->values()]);
     }

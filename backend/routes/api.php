@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\V1\Provider\LegacyPropertyMediaController;
 use App\Http\Controllers\Api\V1\Provider\ListingMediaController;
 use App\Http\Controllers\Api\V1\Provider\ProviderListingController;
 use App\Http\Controllers\Api\V1\System\HealthController;
+use App\Http\Controllers\Api\V1\Provider\PushDeviceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -61,9 +62,13 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/favorites', [FavoriteController::class, 'index']);
         Route::put('/favorites/{source}/{id}', [FavoriteController::class, 'toggle'])->whereIn('source', ['native', 'legacy_property']);
+        Route::get('/me/inquiries', [InquiryController::class, 'mine']);
+        Route::get('/inquiries/{id}/messages', [InquiryController::class, 'messages'])->whereUuid('id');
+        Route::post('/inquiries/{id}/messages', [InquiryController::class, 'send'])->whereUuid('id')->middleware('throttle:60,1');
         Route::post('/inquiries', [InquiryController::class, 'store']);
 
         Route::middleware('account.role:builder,owner,broker')->prefix('provider')->group(function (): void {
+            Route::match(['put', 'delete'], '/push-device', [PushDeviceController::class, 'sync']);
             Route::get('/dashboard', [ProviderListingController::class, 'dashboard']);
             Route::get('/listings', [ProviderListingController::class, 'index']);
             Route::get('/listings/{id}/edit', [ProviderListingController::class, 'edit'])->whereNumber('id');

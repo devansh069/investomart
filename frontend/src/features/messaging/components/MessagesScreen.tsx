@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { View } from 'react-native';
-import { ChatConversation } from '../../../types/chat';
-import { Property, Inquiry, UserRole } from '../../../types';
-import { mockConversations } from '../../../mock/chatData';
+import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import type { ChatConversation } from '../../../types/chat';
+import type { Property, Inquiry, UserRole } from '../../../types';
+import { apiRequest } from '../../../core/api/client';
+import { mapInquiry, type ApiInquiry } from '../../../core/api/investormart';
 import { InboxScreen } from './InboxScreen';
 import { DirectChatScreen } from './DirectChatScreen';
 
 interface MessagesScreenProps {
+  accessToken?: string;
   userRole?: UserRole;
   initialInquiry?: Inquiry | null;
   properties?: Property[];
@@ -14,88 +16,49 @@ interface MessagesScreenProps {
   onExitChat?: () => void;
 }
 
-export const MessagesScreen: React.FC<MessagesScreenProps> = ({
-  userRole = 'customer',
-  initialInquiry,
-  properties = [],
-  onSelectProperty,
-  onExitChat,
-}) => {
-  const [conversations, setConversations] = useState<ChatConversation[]>(mockConversations);
-  const [selectedConversation, setSelectedConversation] = useState<ChatConversation | null>(null);
+function conversation(item: Inquiry, builder: boolean, provider?: string): ChatConversation {
+  const time = new Date(item.createdAt).toLocaleString('en-IN');
+  return {
+    id: item.id, name: builder ? item.customerName : provider || 'Property provider',
+    role: builder ? 'Buyer' : 'Broker', avatar: item.propertyImage || '',
+    time, lastMessage: item.message,
+    property: {
+      id: item.propertyId, title: item.propertyTitle, location: item.propertyLocation || '',
+      price: item.propertyRent ? '₹' + item.propertyRent.toLocaleString('en-IN') : '',
+      image: item.propertyImage || '',
+    },
+    messages: [{ id: 'initial', sender: builder ? 'other' : 'me', type: 'text', text: item.message, time }],
+  };
+}
 
-  // If initialInquiry is provided (e.g. builder clicking message icon from InquiriesScreen)
+export function MessagesScreen({ accessToken, userRole = 'customer', initialInquiry, properties,
+  onSelectProperty, onExitChat }: MessagesScreenProps) {
+  const [items, setItems] = useState<ChatConversation[]>();
+  const [selected, setSelected] = useState<ChatConversation>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (initialInquiry) {
-      // Find matching conversation by name or inquiry property
-      const matched = conversations.find(
-        (c) =>
-          c.name.toLowerCase() === initialInquiry.customerName.toLowerCase() ||
-          c.property.title.toLowerCase().includes(initialInquiry.propertyTitle.toLowerCase().split(' ')[0])
-      );
+    if (!accessToken || initialInquiry || selected) return;
+    let active = true;
+    setFailed(false);
+    void apiRequest<{ inquiries: ApiInquiry[] }>('me/inquiries', { accessToken }).then(({ data }) => {
+      if (active) setItems(data.inquiries.map(row => ({
+        ...conversation(mapInquiry(row), false, row.property?.provider?.name),
+        lastMessage: row.last_message || row.message || 'Enquiry',
+      })));
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [accessToken, initialInquiry, selected, retry]);
 
-      if (matched) {
-        setSelectedConversation(matched);
-      } else {
-        // Create an active conversation for this inquiry
-        const newConv: ChatConversation = {
-          id: `conv_${initialInquiry.id}`,
-          name: initialInquiry.customerName,
-          role: 'Buyer',
-          avatar:
-            initialInquiry.customerAvatar ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-          isOnline: true,
-          time: 'Just now',
-          lastMessage: initialInquiry.message,
-          property: {
-            id: initialInquiry.propertyId,
-            title: initialInquiry.propertyTitle,
-            location: initialInquiry.propertyLocation || 'Sector 62, Noida',
-            price: `₹${(initialInquiry.propertyRent || 32000).toLocaleString('en-IN')} / month`,
-            image:
-              initialInquiry.propertyImage ||
-              'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=400&q=80',
-          },
-          messages: [
-            {
-              id: `init_${Date.now()}`,
-              sender: 'other',
-              type: 'text',
-              text: initialInquiry.message,
-              time: 'Just now',
-            },
-          ],
-        };
-        setConversations((prev) => [newConv, ...prev]);
-        setSelectedConversation(newConv);
-      }
-    }
-  }, [initialInquiry]);
-
-  if (selectedConversation) {
-    return (
-      <DirectChatScreen
-        conversation={selectedConversation}
-        properties={properties}
-        onSelectProperty={onSelectProperty}
-        onBack={() => {
-          setSelectedConversation(null);
-          if (onExitChat && initialInquiry) {
-            onExitChat();
-          }
-        }}
-      />
-    );
-  }
-
-  return (
-    <View className="flex-1 bg-[#FAFAFA]">
-      <InboxScreen
-        conversations={conversations}
-        userRole={userRole}
-        onSelectConversation={(conv) => setSelectedConversation(conv)}
-      />
-    </View>
-  );
-};
+  const current = initialInquiry ? conversation(initialInquiry, true) : selected;
+  if (current && accessToken) return <DirectChatScreen key={current.id} accessToken={accessToken}
+    conversation={current} properties={properties} onSelectProperty={onSelectProperty}
+    onBack={() => { setSelected(undefined); onExitChat?.(); }} />;
+  if (failed) return <TouchableOpacity className="p-6" onPress={() => setRetry(n => n + 1)}>
+    <Text>Could not load conversations. Tap to retry.</Text>
+  </TouchableOpacity>;
+  if (!items) return <ActivityIndicator className="mt-10" />;
+  return <View className="flex-1 bg-[#FAFAFA]">
+    <InboxScreen conversations={items} userRole={userRole} onSelectConversation={setSelected} />
+  </View>;
+}

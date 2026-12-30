@@ -10,7 +10,6 @@ import {
   Alert,
 } from 'react-native';
 import {
-  ArrowLeft,
   Plus,
   MapPin,
   Eye,
@@ -29,7 +28,6 @@ interface BuilderPropertiesScreenProps {
   onSelectProperty: (property: Property) => void;
   onDeleteProperty: (id: string) => void;
   onChangeStatus: (id: string, action: ProviderListingStatusAction) => void;
-  onBack: () => void;
 }
 
 type FilterTab = 'changes_requested' | 'rejected' | 'all' | 'active' | 'pending' | 'paused' | 'archived';
@@ -40,7 +38,6 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
   onSelectProperty,
   onDeleteProperty,
   onChangeStatus,
-  onBack,
 }) => {
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
 
@@ -132,23 +129,10 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
   return (
     <View className="flex-1 bg-[#f8fafc]">
       {/* Top Header */}
-      <View className="px-5 pt-3 pb-3 bg-white flex-row items-center justify-between border-b border-slate-100 shadow-xs">
-        {/* Back Button */}
-        <TouchableOpacity
-          onPress={onBack}
-          activeOpacity={0.7}
-          className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center active:bg-slate-200"
-        >
-          <ArrowLeft size={18} color="#0f172a" />
-        </TouchableOpacity>
-
-        {/* Title */}
+      <View className="px-5 pt-3 pb-3 bg-white h-16 items-center justify-center border-b border-slate-100 shadow-xs">
         <Text className="text-lg font-bold text-slate-900 tracking-tight">
           My Properties
         </Text>
-
-        {/* Spacer to keep title centered */}
-        <View className="w-10" />
       </View>
 
       {/* Filter Tabs */}

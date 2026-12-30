@@ -39,6 +39,7 @@ export interface ApiListing {
 }
 
 export interface ApiInquiry {
+  last_message?: string | null;
   purpose?: Inquiry['purpose'];
   visit_date?: string | null;
   id: string;
@@ -315,9 +316,9 @@ export async function fetchAdminOverview(token: string): Promise<{ pending: Prop
   return { pending: listings.data.listings.map(mapListing), inquiries: inquiries.data.inquiries.map(mapInquiry) };
 }
 
-export async function reviewListing(token: string, property: Property, decision: 'approved' | 'rejected'): Promise<void> {
+export async function reviewListing(token: string, property: Property, decision: 'approved' | 'rejected', review_note?: string): Promise<void> {
   if (!property.sourceId) throw new Error('This property cannot be reviewed.');
-  await apiRequest(`admin/listings/${property.sourceId}/review`, { method: 'PATCH', accessToken: token, body: { decision } });
+  await apiRequest(`admin/listings/${property.sourceId}/review`, { method: 'PATCH', accessToken: token, body: { decision, review_note } });
 }
 
 export type { ApiEnvelope };

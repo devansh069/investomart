@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Api\V1\ApiController;
+use App\Services\BuilderPush;
 use App\Http\Controllers\Api\V1\Inquiries\InquiryController;
 use App\Models\AdminAuditLog;
 use App\Models\Inquiry;
@@ -48,7 +49,7 @@ class AdminController extends ApiController
     public function reviewListing(Request $request, string $id, ListingPresenter $presenter, ListingCapacityService $capacity): JsonResponse
     {
         $validated = $request->validate([
-            'decision' => ['required', Rule::in(['approved', 'rejected'])], 'review_note' => ['nullable', 'string', 'max:3000'],
+            'decision' => ['required', Rule::in(['approved', 'rejected'])], 'review_note' => ['required_if:decision,rejected', 'nullable', 'string', 'max:3000'],
         ]);
         $listing = Listing::query()->with('provider')->find($id);
         abort_if($listing === null, 404, 'Property not found.');
@@ -61,6 +62,8 @@ class AdminController extends ApiController
         if ($validated['decision'] === 'approved') {
             $capacity->rebalance($listing->provider);
         }
+        BuilderPush::review($listing->provider_account_id, 'native:'.$listing->id, $listing->title,
+            $validated['decision'], $validated['review_note'] ?? null);
         $this->audit($request, 'listing.'.$validated['decision'], 'listing', $listing->id, ['review_note' => $validated['review_note'] ?? null]);
 
         return $this->success(['listing' => $presenter->native($listing->fresh(['provider', 'media']))], 'Property review saved.');

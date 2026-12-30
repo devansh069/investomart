@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Api\V1\ApiController;
+use App\Services\BuilderPush;
 use App\Services\Listings\ListingPresenter;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -150,5 +151,6 @@ class LegacyPropertyAdminController extends ApiController
         ]);
         abort_unless($changed, 409, 'Reload this submission.');
         $this->writeHistory($propertyId, $from, $decision, $reason, $adminId);
+        BuilderPush::legacyReview($propertyId, $decision, $reason);
     }
 }

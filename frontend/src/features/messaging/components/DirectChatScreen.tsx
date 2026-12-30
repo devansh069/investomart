@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   Image,
   TextInput,
   Alert,
-  Linking,
+  AppState,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -16,8 +16,7 @@ import { ChatConversation, ChatMessage } from '../../../types/chat';
 import { Property } from '../../../types';
 import {
   ArrowLeft,
-  Phone,
-  MoreVertical,
+
   ChevronRight,
   MapPin,
   ExternalLink,
@@ -28,7 +27,10 @@ import {
   Send,
 } from 'lucide-react-native';
 
+import { apiRequest } from '../../../core/api/client';
+
 interface DirectChatScreenProps {
+  accessToken: string;
   conversation: ChatConversation;
   properties?: Property[];
   onSelectProperty?: (property: Property) => void;
@@ -36,7 +38,7 @@ interface DirectChatScreenProps {
 }
 
 export const DirectChatScreen: React.FC<DirectChatScreenProps> = ({
-  conversation,
+  accessToken, conversation,
   properties = [],
   onSelectProperty,
   onBack,
@@ -46,25 +48,36 @@ export const DirectChatScreen: React.FC<DirectChatScreenProps> = ({
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
 
-  const handleCall = () => {
-    Alert.alert('Call', `Dial ${conversation.name}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Call',
-        onPress: () => {
-          Linking.openURL(`tel:+919876543210`).catch(() => {
-            Alert.alert('Calling', `Connecting voice call with ${conversation.name}...`);
-          });
-        },
-      },
-    ]);
-  };
+  const [sending, setSending] = useState(false);
+  const path = `inquiries/${conversation.id}/messages`;
+  const revision = useRef(0);
+  const initial = useRef(conversation.messages);
+  const apply = (rows: ChatMessage[]) => setMessages([...initial.current, ...rows.map(row => ({
+    ...row, time: new Date(row.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  }))]);
+
+  useEffect(() => {
+    let active = true;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || AppState.currentState !== 'active') return;
+      busy = true;
+      const version = revision.current;
+      try {
+        const response = await apiRequest<{ messages: ChatMessage[] }>(path, { accessToken });
+        if (active && version === revision.current) apply(response.data.messages);
+      } catch { /* Retry while this conversation is open. */ }
+      finally { busy = false; }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 8000);
+    return () => { active = false; clearInterval(timer); };
+  }, [accessToken, path]);
 
   const handleOpenProperty = () => {
     const matched = properties.find(
       (p) =>
-        p.id === conversation.property.id ||
-        p.title.toLowerCase().includes(conversation.property.title.toLowerCase().split(' ')[0])
+        p.id === conversation.property.id
     );
     if (matched && onSelectProperty) {
       onSelectProperty(matched);
@@ -76,26 +89,21 @@ export const DirectChatScreen: React.FC<DirectChatScreenProps> = ({
     }
   };
 
-  const handleSendMessage = () => {
-    if (!inputText.trim()) return;
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-    const newMsg: ChatMessage = {
-      id: `msg_${Date.now()}`,
-      sender: 'me',
-      type: 'text',
-      text: inputText.trim(),
-      time: timeStr,
-      status: 'read',
-    };
-
-    setMessages((prev) => [...prev, newMsg]);
-    setInputText('');
-
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 100);
+  const handleSendMessage = async () => {
+    const text = inputText.trim();
+    if (!text || sending) return;
+    setSending(true);
+    try {
+      const response = await apiRequest<{ messages: ChatMessage[] }>(path, {
+        method: 'POST', accessToken, body: { text },
+      });
+      revision.current++;
+      apply(response.data.messages);
+      setInputText('');
+      requestAnimationFrame(() => scrollViewRef.current?.scrollToEnd({ animated: true }));
+    } catch {
+      Alert.alert('Message could not be sent', 'Check your connection and try again.');
+    } finally { setSending(false); }
   };
 
   const waveformHeights = [8, 14, 22, 16, 10, 18, 24, 20, 12, 16, 22, 14, 8, 18, 12];
@@ -125,34 +133,7 @@ export const DirectChatScreen: React.FC<DirectChatScreenProps> = ({
             <Text className="text-[15px] font-bold text-slate-900" numberOfLines={1}>
               {conversation.name}
             </Text>
-            <View className="flex-row items-center mt-0.5">
-              <View className="w-2 h-2 rounded-full bg-emerald-500 mr-1.5" />
-              <Text className="text-xs text-slate-500">Online</Text>
-            </View>
           </View>
-        </View>
-
-        {/* Right: Phone call & More menu */}
-        <View className="flex-row items-center">
-          <TouchableOpacity
-            onPress={handleCall}
-            className="w-9 h-9 items-center justify-center rounded-full active:bg-slate-100 mr-1"
-          >
-            <Phone size={19} color="#0F172A" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() =>
-              Alert.alert('Options', `${conversation.name}`, [
-                { text: 'Mute Notifications' },
-                { text: 'Clear Chat', style: 'destructive' },
-                { text: 'Cancel', style: 'cancel' },
-              ])
-            }
-            className="w-9 h-9 items-center justify-center rounded-full active:bg-slate-100"
-          >
-            <MoreVertical size={20} color="#0F172A" />
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -344,6 +325,8 @@ export const DirectChatScreen: React.FC<DirectChatScreenProps> = ({
         {/* Input */}
         <View className="flex-1 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-1.5 mr-2">
           <TextInput
+            editable={!sending}
+            maxLength={5000}
             value={inputText}
             onChangeText={setInputText}
             placeholder="Type a message..."
@@ -355,6 +338,7 @@ export const DirectChatScreen: React.FC<DirectChatScreenProps> = ({
 
         {/* Send Button */}
         <TouchableOpacity
+          disabled={sending}
           onPress={handleSendMessage}
           activeOpacity={0.8}
           className="w-10 h-10 rounded-2xl bg-[#14532D] items-center justify-center active:bg-emerald-900 shadow-xs"

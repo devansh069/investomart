@@ -11,3 +11,5 @@ Artisan::command('inspire', function () {
 Schedule::command('investormart:refresh-listing-capacity')
     ->everyMinute()
     ->withoutOverlapping();
+
+Schedule::command('investormart:push')->everyTenSeconds()->withoutOverlapping(5);

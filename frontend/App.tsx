@@ -1,4 +1,5 @@
 import './global.css';
+import { useBuilderPush } from './src/core/useBuilderPush';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Text, TouchableOpacity, View } from 'react-native';
 import { LockKeyhole } from 'lucide-react-native';
@@ -323,6 +324,26 @@ export default function App() {
     return () => listener.remove();
   }, [activeBuilderTab, refreshBuilder]);
 
+  useBuilderPush(session, (data, opened) => {
+    if (!session) return;
+    if (opened) {
+      setDetailProperty(null);
+      setBuilderActiveChatInquiry(null);
+      setActiveBuilderTab(data.tab);
+    }
+    if (data.tab === 'listings') {
+      void refreshBuilder().catch(() => {});
+      return;
+    }
+    void fetchProviderInquiries(session.accessToken).then(items => {
+      if (activeToken.current !== session.accessToken) return;
+      setInquiries(items);
+      if (opened && data.event === 'message') {
+        setBuilderActiveChatInquiry(items.find(item => item.id === data.inquiryId) ?? null);
+      }
+    }).catch(() => {});
+  });
+
   const openAddProperty = () => {
     setEditingDraft(undefined);
     setAddPropertyModalVisible(true);
@@ -565,7 +586,7 @@ export default function App() {
             );
           }
           return (
-            <MessagesScreen
+            <MessagesScreen accessToken={session?.accessToken}
               userRole="customer"
               properties={properties}
               onSelectProperty={(property) => setDetailProperty(property)}
@@ -603,13 +624,12 @@ export default function App() {
               onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
-              onBack={() => setActiveBuilderTab('home')}
             />
           );
         case 'inquiries':
           if (builderActiveChatInquiry) {
             return (
-              <MessagesScreen
+              <MessagesScreen accessToken={session?.accessToken}
                 userRole="builder"
                 initialInquiry={builderActiveChatInquiry}
                 properties={properties}

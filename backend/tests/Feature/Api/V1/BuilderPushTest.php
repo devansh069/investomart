@@ -1,0 +1,107 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Models\Account;
+use App\Services\BuilderPush;
+use App\Services\Listings\CatalogueService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class BuilderPushTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Account $builder;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['push.enabled' => true, 'push.access_token' => 'test-key']);
+        Http::preventStrayRequests();
+        $this->builder = Account::create(['phone' => '9000000002', 'role' => 'builder'])->refresh();
+        $token = $this->builder->createToken('mobile-app', ['*'], now()->addDays(15));
+        $this->withToken($token->plainTextToken)->putJson('/api/v1/provider/push-device', [
+            'token' => 'ExponentPushToken[device1]', 'platform' => 'ios',
+        ])->assertOk();
+    }
+
+    public function test_review_notifications_include_reason_and_logout_cancels_delivery(): void
+    {
+        foreach (['approved', 'rejected', 'changes_requested'] as $event) {
+            BuilderPush::review($this->builder->id, 'legacy_property:1', "Villa 2 \u{1F3E0}", $event, "\u{2705} Correct the address");
+        }
+        $items = DB::table('im_push_outbox')->orderBy('id')->pluck('payload')->map(fn ($p) => json_decode($p, true));
+        $this->assertSame(['approved', 'rejected', 'changes_requested'], $items->pluck('data.event')->all());
+        $this->assertSame('Property approved', $items[0]['title']);
+        $this->assertSame('Villa 2', $items[0]['body']);
+        $this->assertSame('Villa 2 — Correct the address', $items[1]['body']);
+        $this->assertStringContainsString('Correct the address', $items[2]['body']);
+        $this->postJson('/api/v1/auth/logout')->assertOk();
+        $this->assertDatabaseCount('im_push_devices', 0);
+        $this->assertDatabaseCount('im_push_outbox', 0);
+    }
+
+    public function test_forms_and_follow_up_only_notify_the_assigned_provider(): void
+    {
+        $other = Account::create(['phone' => '9000000003', 'role' => 'builder']);
+        $otherToken = $other->createToken('mobile-app', ['*'], now()->addDays(15));
+        $this->app['auth']->forgetGuards();
+        $this->withToken($otherToken->plainTextToken)->putJson('/api/v1/provider/push-device', [
+            'token' => 'ExpoPushToken[device2]', 'platform' => 'android',
+        ])->assertOk();
+        $client = Account::create(['phone' => '9000000001', 'role' => 'client']);
+        $catalogue = $this->mock(CatalogueService::class);
+        $catalogue->shouldReceive('find')->andReturn(['title' => 'Villa']);
+        $catalogue->shouldReceive('resolveProvider')->andReturn($this->builder);
+        Sanctum::actingAs($client);
+        $events = ['enquiry', 'callback', 'visit', 'message'];
+        foreach ($events as $purpose) {
+            $id = $this->postJson('/api/v1/inquiries', [
+                'listing_source' => 'legacy_property', 'listing_id' => '1', 'channel' => 'form',
+                'metadata' => ['purpose' => $purpose, 'visit_date' => now()->addDays(2)->toDateString()],
+                'message' => 'Private text',
+            ])->assertCreated()->json('data.inquiry.id');
+        }
+        $path = "/api/v1/inquiries/$id/messages";
+        $this->postJson($path, ['text' => 'Follow up'])->assertOk()->assertJsonPath('data.messages.0.sender', 'me');
+        $this->getJson('/api/v1/me/inquiries')->assertOk()->assertJsonCount(4, 'data.inquiries');
+        Sanctum::actingAs($other);
+        $this->getJson($path)->assertNotFound();
+        $this->postJson($path, ['text' => 'test'])->assertNotFound();
+        Sanctum::actingAs($this->builder);
+        $this->postJson($path, ['text' => 'Reply'])->assertOk()->assertJsonPath('data.messages.0.sender', 'other');
+        $jobs = DB::table('im_push_outbox')->orderBy('id')->get();
+        $this->assertSame([...$events, 'message'], $jobs->map(fn ($job) => json_decode($job->payload)->data->event)->all());
+        $this->assertSame([DB::table('im_push_devices')->where('platform', 'ios')->value('id')], $jobs->pluck('device_id')->unique()->all());
+        $this->assertStringNotContainsString('Private text', $jobs->toJson());
+    }
+
+    public function test_expired_session_does_not_receive_pending_push(): void
+    {
+        BuilderPush::review($this->builder->id, 'legacy_property:1', 'Villa', 'approved', null);
+        DB::table('app_personal_access_tokens')->update(['expires_at' => now()->subMinute()]);
+        $this->artisan('investormart:push')->assertSuccessful();
+        $this->assertDatabaseCount('im_push_outbox', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_invalid_devices_removed_on_receipt(): void
+    {
+        Http::fake([
+            '*/send' => Http::response(['data' => [['status' => 'ok', 'id' => 'ticket1']]]),
+            '*/getReceipts' => Http::response(['data' => ['ticket1' => ['status' => 'error', 'details' => ['error' => 'DeviceNotRegistered']]]]),
+        ]);
+        BuilderPush::review($this->builder->id, 'legacy_property:1', 'Villa', 'approved', null);
+        $this->artisan('investormart:push')->assertSuccessful();
+        $this->assertDatabaseHas('im_push_outbox', ['ticket' => 'ticket1']);
+        Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer test-key') && $request[0]['to'] === 'ExponentPushToken[device1]');
+        $this->travel(16)->minutes();
+        $this->artisan('investormart:push')->assertSuccessful();
+        $this->assertDatabaseCount('im_push_devices', 0);
+        $this->assertDatabaseCount('im_push_outbox', 0);
+    }
+}
