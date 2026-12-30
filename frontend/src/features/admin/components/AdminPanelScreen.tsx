@@ -74,6 +74,8 @@ export function AdminPanelScreen({ accessToken, onBack }: AdminPanelScreenProps)
           <View key={inquiry.id} className="mt-3 p-4 bg-white rounded-2xl border border-slate-200">
             <View className="flex-row items-center justify-between"><Text className="text-sm font-bold text-slate-900">{inquiry.customerName}</Text><Clock3 size={15} color="#64748b" /></View>
             <Text className="text-xs text-slate-500 mt-1">{inquiry.propertyTitle} · {inquiry.status}</Text>
+            {inquiry.purpose === 'callback' && <Text className="text-xs font-bold text-blue-700 my-1">Callback requested</Text>}
+            {inquiry.purpose === 'message' && <Text className="text-xs font-bold text-blue-700 my-1">Message</Text>}
             {inquiry.purpose === 'visit' && (
               <Text className="text-xs font-bold text-blue-700 my-1">
                 Visit requested{inquiry.visitDate ? ' · ' + inquiry.visitDate : ''}

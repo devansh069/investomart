@@ -29,6 +29,12 @@ export const RentBookingModal: React.FC<RentBookingModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isVisit = purpose === 'visit';
+  const labels = {
+    visit: ['Book a Visit', 'Request Visit', 'Visit Requested!'],
+    enquiry: ['Property Enquiry', 'Send Enquiry', 'Enquiry Received!'],
+    message: ['Message Provider', 'Send Message', 'Message Saved'],
+    callback: ['Request a Call', 'Request Callback', 'Callback Requested'],
+  }[purpose];
 
   const handleSubmit = async () => {
     if (!tenantName.trim() || !tenantPhone.trim()) {
@@ -36,6 +42,10 @@ export const RentBookingModal: React.FC<RentBookingModalProps> = ({
       return;
     }
 
+    if (purpose === 'message' && !message.trim()) {
+      Alert.alert('Message required', 'Please enter a message for the provider.');
+      return;
+    }
     if (isVisit && (!visitDate || visitDate < visitToday())) {
       Alert.alert('Visit date required', 'Please select today or a later date.');
       return;
@@ -75,7 +85,7 @@ export const RentBookingModal: React.FC<RentBookingModalProps> = ({
         <View className="bg-white rounded-t-3xl p-6 max-h-[92%] shadow-2xl border-t border-slate-100">
           <View className="flex-row items-center justify-between pb-3 border-b border-slate-100">
             <View>
-              <Text className="text-lg font-black text-slate-900">{isVisit ? 'Book a Visit' : 'Property Enquiry'}</Text>
+              <Text className="text-lg font-black text-slate-900">{labels[0]}</Text>
               <Text className="text-xs text-slate-500 mt-0.5">{property.title.slice(0, 36)}...</Text>
             </View>
             {!isSent && (
@@ -116,19 +126,19 @@ export const RentBookingModal: React.FC<RentBookingModalProps> = ({
                 </View>
                 {isVisit && <VisitDatePicker value={visitDate} onChange={setVisitDate} />}
                 <View className="mb-5">
-                  <Text className="text-xs font-medium text-slate-600 mb-1">Message for Provider (optional)</Text>
+                  <Text className="text-xs font-medium text-slate-600 mb-1">Message for Provider {purpose === 'message' ? '(required)' : '(optional)'}</Text>
                   <TextInput value={message} onChangeText={setMessage} multiline numberOfLines={3} className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 text-sm" />
                 </View>
                 <TouchableOpacity disabled={isSubmitting} onPress={handleSubmit} activeOpacity={0.85} className={`py-3.5 rounded-2xl flex-row items-center justify-center mb-4 ${isSubmitting ? 'bg-slate-400' : 'bg-slate-950'}`}>
-                  <Text className="text-white font-bold text-sm mr-2">{isSubmitting ? 'Sending...' : isVisit ? 'Request Visit' : 'Send Enquiry'}</Text>
+                  <Text className="text-white font-bold text-sm mr-2">{isSubmitting ? 'Sending...' : labels[1]}</Text>
                   <ArrowRight size={16} color="#ffffff" />
                 </TouchableOpacity>
               </View>
             ) : (
               <View className="items-center py-6">
                 <View className="w-16 h-16 rounded-full bg-emerald-100 items-center justify-center mb-4"><CheckCircle size={36} color="#059669" /></View>
-                <Text className="text-2xl font-black text-slate-900 text-center mb-1">{isVisit ? 'Visit Requested!' : 'Enquiry Received!'}</Text>
-                <Text className="text-xs text-slate-500 text-center max-w-xs mb-6">{isVisit ? 'Your request has been saved. The visit is pending confirmation.' : 'Your enquiry has been saved.'}</Text>
+                <Text className="text-2xl font-black text-slate-900 text-center mb-1">{labels[2]}</Text>
+                <Text className="text-xs text-slate-500 text-center max-w-xs mb-6">{isVisit ? 'Your request has been saved. The visit is pending confirmation.' : 'Your request has been recorded for this property.'}</Text>
                 <View className="w-full bg-slate-50 p-4 rounded-2xl border border-slate-200 mb-6">
                   <View className="flex-row justify-between mb-2"><Text className="text-xs text-slate-500">Property:</Text><Text className="text-xs font-semibold text-slate-800 flex-1 text-right ml-2" numberOfLines={1}>{property.title}</Text></View>
                   <View className="flex-row justify-between"><Text className="text-xs text-slate-500">Applicant:</Text><Text className="text-xs font-bold text-slate-800">{tenantName}</Text></View>

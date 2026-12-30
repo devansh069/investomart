@@ -15,22 +15,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RentBookingModal } from '../../booking/components/RentBookingModal';
-import { Property, BuilderProfile, Inquiry } from '../../../types';
-import { BuilderProfileModal } from '../../broker/components/BuilderProfileModal';
+import { Property, Inquiry } from '../../../types';
+import { BuilderProfileModal, ProviderActions, ProviderLogo } from '../../broker/components/BuilderProfileModal';
 import {
   ArrowLeft,
   Heart,
   Share2,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   MapPin,
   BedDouble,
   Bath,
   Maximize,
-  ShieldCheck,
   Video,
-  Phone,
   MessageSquare,
   CheckCircle2,
   Calendar,
@@ -48,10 +45,10 @@ interface PropertyDetailModalProps {
   property: Property | null;
   visible: boolean;
   onClose: () => void;
+  onLoginRequired: () => void;
   onSubmitBooking: (inquiry: Inquiry) => Promise<void>;
-  onOpenMessages: () => void;
-  onRecordContact?: (property: Property, channel: 'call' | 'whatsapp') => Promise<boolean>;
-  isFavorite?: boolean;
+  onSelectProperty: (property: Property) => void;
+  favoriteIds: string[];
   onToggleFavorite?: (propertyId: string) => void;
   allProperties?: Property[];
 }
@@ -61,10 +58,10 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
   property,
   visible,
   onClose,
+  onLoginRequired,
   onSubmitBooking,
-  onOpenMessages,
-  onRecordContact,
-  isFavorite = false,
+  onSelectProperty,
+  favoriteIds,
   onToggleFavorite,
   allProperties = [],
 }) => {
@@ -93,44 +90,6 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
     setActiveImageIndex((prev) => (prev < allImages.length - 1 ? prev + 1 : 0));
   };
 
-  const handleCall = () => {
-    if (!property.builderPhone) {
-      Alert.alert('Phone unavailable', 'This provider has not shared a contact phone number.');
-      return;
-    }
-    Alert.alert('Contact Provider', `Call ${property.builderName || 'provider'} at ${property.builderPhone}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Call Now',
-        onPress: async () => {
-          if (onRecordContact && !(await onRecordContact(property, 'call'))) return;
-          await Linking.openURL(`tel:${property.builderPhone}`);
-        },
-      },
-    ]);
-  };
-
-  const handleWhatsApp = () => {
-    if (!property.builderPhone) {
-      Alert.alert('WhatsApp unavailable', 'This provider has not shared a contact phone number.');
-      return;
-    }
-    Alert.alert('WhatsApp Provider', `Send a WhatsApp message to ${property.builderName || 'provider'}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Open WhatsApp',
-        onPress: async () => {
-          if (onRecordContact && !(await onRecordContact(property, 'whatsapp'))) return;
-          const phone = property.builderPhone!.replace(/\D/g, '');
-          const message = encodeURIComponent(
-            `Hello ${property.builderName || ''}, I am interested in ${property.title} on InvestorMart.`
-          );
-          await Linking.openURL(`whatsapp://send?phone=${phone}&text=${message}`);
-        },
-      },
-    ]);
-  };
-
   const handleVideoTour = async () => {
     if (property.videoUrl) {
       await Linking.openURL(property.videoUrl);
@@ -139,43 +98,27 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
     Alert.alert('Video Tour', 'No walkthrough video link is attached for this property.');
   };
 
-  const providerDisplayName = property.builderName || property.developerName || '';
-  const hasBuilderSection = Boolean(providerDisplayName || property.builderPhone || property.builderOverview);
-  const hasDeveloperSubline = Boolean(
-    property.developerName &&
-      property.builderName &&
-      property.developerName.toLowerCase() !== property.builderName.toLowerCase()
-  );
-
-  const builderRoleLabel = property.builderVerified
-    ? property.builderType === 'broker'
-      ? 'Verified Broker Partner'
-      : 'Verified Builder Partner'
-    : property.builderType === 'broker'
-    ? 'Broker Partner'
-    : property.builderType === 'owner'
-    ? 'Property Owner'
-    : 'Property Provider';
-
-  const currentBuilderProfile: BuilderProfile = {
-    id: property.builderId || 'bld_unknown',
-    name: providerDisplayName || 'Property Provider',
-    tagline: builderRoleLabel,
-    verified: Boolean(property.builderVerified),
-    projectsCount: '',
-    citiesCount: '',
-    customersCount: '',
-    rating: 0,
-    aboutText: property.builderOverview || '',
-    phone: property.builderPhone || '',
-    email: '',
+  const isFavorite = favoriteIds.includes(property.id);
+  const provider = property.provider;
+  const projects = provider?.id
+    ? allProperties.filter(p => p.status === 'ACTIVE' && p.provider?.id === provider.id)
+    : [property];
+  const openForm = (action: NonNullable<Inquiry['purpose']>) => {
+    if (!account) {
+      onLoginRequired();
+      return;
+    }
+    setPurpose(action);
   };
-
-  const builderListings = providerDisplayName
-    ? allProperties.filter(
-        (p) => p.builderName && p.builderName.toLowerCase() === providerDisplayName.toLowerCase()
-      )
-    : [];
+  const form = account && purpose && (
+    <RentBookingModal
+      account={account}
+      property={property}
+      purpose={purpose}
+      onClose={() => setPurpose(undefined)}
+      onSubmitBooking={onSubmitBooking}
+    />
+  );
 
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 44);
   const bottomInset = Math.max(insets.bottom, 16);
@@ -291,7 +234,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
         </View>
 
         {/* Scrollable Page Body */}
-        <ScrollView showsVerticalScrollIndicator={false} className="flex-1">
+        <ScrollView key={property.id} showsVerticalScrollIndicator={false} className="flex-1">
           {/* Main Photo Gallery Carousel */}
           <View className="relative w-full h-72 bg-slate-900">
             <Image
@@ -508,82 +451,36 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
               </View>
             )}
 
-            {/* Builder / Provider Info: ONLY rendered if present in SQL */}
-            {hasBuilderSection && (
+            {provider && provider.available !== false ? (
               <View className="mb-6">
-                <Text className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">
-                  Provider / Builder Info
-                </Text>
-                <View className="bg-slate-50 p-4 rounded-3xl border border-slate-200/80">
-                  {providerDisplayName ? (
-                    <TouchableOpacity
-                      onPress={() => setShowBuilderProfile(true)}
-                      activeOpacity={0.8}
-                      className="flex-row items-center mb-3"
-                    >
-                      <View className="w-12 h-12 rounded-full bg-slate-950 items-center justify-center shadow-xs">
-                        <Building size={22} color="#f59e0b" />
-                      </View>
-                      <View className="ml-3 flex-1">
-                        <View className="flex-row items-center">
-                          <Text className="text-base font-bold text-slate-900" numberOfLines={1}>
-                            {providerDisplayName}
-                          </Text>
-                          {property.builderVerified && (
-                            <ShieldCheck size={16} color="#10b981" className="ml-1.5" />
-                          )}
-                        </View>
-                        <Text className="text-xs text-slate-500">{builderRoleLabel}</Text>
-                        {hasDeveloperSubline ? (
-                          <Text className="text-[11px] font-medium text-slate-600 mt-0.5">
-                            Developer: {property.developerName}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </TouchableOpacity>
-                  ) : null}
-
-                  {/* Real Builder Overview from SQL (only if present) */}
-                  {property.builderOverview ? (
-                    <View className="mb-3">
-                      <Text numberOfLines={3} className="text-xs text-slate-600 leading-relaxed font-normal">
-                        {property.builderOverview}
+                <Text className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">Listed by</Text>
+                <View className="bg-slate-50 p-4 rounded-3xl border border-slate-200">
+                  <TouchableOpacity onPress={() => setShowBuilderProfile(true)} className="flex-row items-center">
+                    <ProviderLogo url={provider.logo_url} size={48} />
+                    <View className="ml-3 flex-1">
+                      <Text className="text-base font-bold text-slate-900">{provider.name}</Text>
+                      <Text className="text-xs text-slate-500 mt-1">
+                        {[provider.type, provider.company].filter(Boolean).join(' · ') || 'View projects'}
                       </Text>
-
-                      <TouchableOpacity
-                        onPress={() => setShowBuilderProfile(true)}
-                        activeOpacity={0.7}
-                        className="flex-row items-center mt-1 py-0.5"
-                      >
-                        <Text className="text-xs font-bold text-slate-900 mr-1">Read More</Text>
-                        <ChevronDown size={14} color="#0f172a" />
-                      </TouchableOpacity>
                     </View>
-                  ) : null}
-
-                  {/* Provider Action Buttons: Only if phone is available */}
-                  {property.builderPhone ? (
-                    <View className="flex-row items-center pt-3 border-t border-slate-200/80">
-                      <TouchableOpacity
-                        onPress={handleWhatsApp}
-                        activeOpacity={0.88}
-                        className="flex-1 bg-slate-950 py-3 px-4 rounded-full flex-row items-center justify-center mr-2 active:opacity-90"
-                      >
-                        <MessageSquare size={15} color="#ffffff" />
-                        <Text className="text-xs font-bold text-white ml-2">Message</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        onPress={handleCall}
-                        activeOpacity={0.8}
-                        className="flex-1 bg-white border border-slate-300 py-3 px-4 rounded-full flex-row items-center justify-center active:bg-slate-50 ml-1"
-                      >
-                        <Phone size={15} color="#0f172a" />
-                        <Text className="text-xs font-bold text-slate-900 ml-2">Call Now</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ) : null}
+                    <ChevronRight size={18} color="#64748b" />
+                  </TouchableOpacity>
+                  {provider.bio && <Text numberOfLines={3} className="text-xs text-slate-600 mt-3 leading-5">{provider.bio}</Text>}
+                  {property.developerName && property.developerName !== provider.name && (
+                    <Text className="text-xs text-slate-500 mt-2">Developer: {property.developerName}</Text>
+                  )}
+                  <ProviderActions onAction={openForm} />
                 </View>
+              </View>
+            ) : (
+              <View className="mb-6 rounded-3xl border border-slate-200 bg-slate-50 p-4">
+                <Text className="text-sm font-bold text-slate-900">Builder / Provider</Text>
+                <Text className="mt-1 text-sm text-slate-600">
+                  No builder or provider information is available for this property.
+                </Text>
+                {property.developerName && (
+                  <Text className="mt-2 text-xs text-slate-500">Developer: {property.developerName}</Text>
+                )}
               </View>
             )}
           </View>
@@ -595,7 +492,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
           className="pt-3 px-5 bg-white border-t border-slate-100 shadow-2xl flex-row items-center justify-between"
         >
           <TouchableOpacity
-            onPress={() => setPurpose('enquiry')}
+            onPress={() => openForm('enquiry')}
             activeOpacity={0.8}
             className="flex-1 bg-white border border-slate-300 py-3.5 px-2 rounded-full flex-row items-center justify-center mr-2"
           >
@@ -604,7 +501,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => setPurpose('visit')}
+            onPress={() => openForm('visit')}
             activeOpacity={0.88}
             className="flex-1 bg-slate-950 py-3.5 px-2 rounded-full flex-row items-center justify-center ml-1"
           >
@@ -613,31 +510,22 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
           </TouchableOpacity>
         </View>
 
-        {purpose && (
-          <RentBookingModal
-            account={account}
-            property={property}
-            purpose={purpose}
-            onClose={() => setPurpose(undefined)}
-            onSubmitBooking={onSubmitBooking}
-          />
-        )}
-
-        {/* Builder Profile Page Modal */}
-        {providerDisplayName ? (
+        {showBuilderProfile && provider ? (
           <BuilderProfileModal
-            visible={showBuilderProfile}
-            onClose={() => setShowBuilderProfile(false)}
-            builderProfile={currentBuilderProfile}
-            builderProperties={builderListings.length > 0 ? builderListings : [property]}
-            onSelectProperty={() => {
-              setShowBuilderProfile(false);
-            }}
-            favoriteIds={isFavorite ? [property.id] : []}
+            provider={provider}
+            projects={projects}
+            favoriteIds={favoriteIds}
             onToggleFavorite={onToggleFavorite}
-            onOpenMessages={onOpenMessages}
-          />
-        ) : null}
+            onAction={openForm}
+            onClose={() => setShowBuilderProfile(false)}
+            onSelectProperty={item => {
+              setShowBuilderProfile(false);
+              onSelectProperty(item);
+            }}
+          >
+            {form}
+          </BuilderProfileModal>
+        ) : form}
       </View>
     </Modal>
   );

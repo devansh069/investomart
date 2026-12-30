@@ -62,11 +62,11 @@ export function areaUnit(unit?: string) {
   const key = normalize(unit).replace(/[.\s]/g, '');
   if (!key || ['sqft', 'ft²', 'squarefeet', 'squarefoot'].includes(key)) return 'sq ft';
   if (['sqm', 'm²', 'sqmeter', 'sqmeters', 'squaremeters', 'squaremetres'].includes(key)) return 'sq m';
-  if (['sqyd', 'sqyds', 'squareyards'].includes(key)) return 'sq yd';
+  if (['sqyd', 'sqyrd', 'sqyds', 'squareyards'].includes(key)) return 'sq yd';
   return unit!.trim();
 }
 
-const squareFeet: Record<string, number> = { 'sq ft': 1, 'sq m': 1 / 0.09290304, 'sq yd': 9 };
+const squareFeet: Record<string, number> = { 'sq ft': 1, 'sq m': 1 / 0.09290304, 'sq yd': 9, Acres: 43560, Hectare: 10000 / 0.09290304 };
 function areaIn(p: Property, target = 'sq ft') {
   const unit = areaUnit(p.areaUnit);
   if (!p.areaSqft || unit === target) return p.areaSqft;

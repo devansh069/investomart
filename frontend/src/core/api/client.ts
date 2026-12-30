@@ -3,6 +3,15 @@ import type { ApiEnvelope, ApiErrorBody } from './types';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
+let unauthorized: ((token: string) => void) | undefined;
+
+export function onUnauthorized(handler: (token: string) => void) {
+  unauthorized = handler;
+  return () => {
+    if (unauthorized === handler) unauthorized = undefined;
+  };
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -47,6 +56,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       signal: controller.signal,
     });
 
+    if (response.status === 401 && options.accessToken) unauthorized?.(options.accessToken);
     const payload = (await response.json()) as ApiEnvelope<T> | ApiErrorBody;
 
     if (!response.ok || !payload.success) {

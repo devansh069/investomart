@@ -1,325 +1,188 @@
-import React from 'react';
-import {
-  Alert,
-  Image,
-  ScrollView,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import {
-  Settings,
-  LogOut,
-  UserCircle,
-  HelpCircle,
-  ChevronRight,
-} from 'lucide-react-native';
+import React, { useState } from 'react';
+import { Alert, Image, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ChevronRight, HelpCircle, LockKeyhole, LogOut, Pencil, Settings, UserRound } from 'lucide-react-native';
+import type { StoredSession } from '../../../core/auth/session';
+import type { ProfileUpdate } from '../../../core/api/investormart';
+import { ApiError } from '../../../core/api/client';
 
-import { User, Property } from '../../../types';
-import { BuilderProfileView } from '../../broker/components/BuilderProfileView';
-
-interface ProfileScreenProps {
-  currentUser: User;
-  onOpenAuth: () => void;
-  onOpenAdmin: () => void;
+interface Props {
+  account?: StoredSession['account'];
+  saved: number;
+  listings?: number;
+  onOpenListings: () => void;
+  enquiries: number;
+  onLogin: () => void;
   onLogout: () => void;
-  propertiesCount: number;
-  inquiriesCount: number;
-  listingCapacity?: number;
-  properties?: Property[];
-  onSelectProperty?: (property: Property) => void;
-  favoriteIds?: string[];
-  onToggleFavorite?: (propertyId: string) => void;
+  onOpenAdmin: () => void;
+  onRequestCode?: (phone: string) => Promise<{ challenge_id: string }>;
+  onSave?: (updates: ProfileUpdate) => Promise<void>;
 }
 
-export const ProfileScreen: React.FC<ProfileScreenProps> = ({
-  currentUser,
-  onOpenAuth,
-  onOpenAdmin,
-  onLogout,
-  propertiesCount,
-  inquiriesCount,
-  listingCapacity = 10,
-  properties = [],
-  onSelectProperty,
-  favoriteIds = [],
-  onToggleFavorite,
-}) => {
-  const isBroker = currentUser.role === 'builder';
+function Editor({ account, onSave, onClose, onRequestCode }: {
+  account: StoredSession['account'];
+  onSave: (updates: ProfileUpdate) => Promise<void>;
+  onClose: () => void;
+  onRequestCode: NonNullable<Props['onRequestCode']>;
+}) {
+  const provider = ['builder', 'broker', 'owner'].includes(account.role);
+  const [company, setCompany] = useState(account.company_name || '');
+  const [bio, setBio] = useState(String(account.profile?.bio ?? account.profile?.about ?? account.profile?.description ?? ''));
+  const [tagline, setTagline] = useState(String(account.profile?.tagline ?? ''));
+  const [name, setName] = useState(account.name || '');
+  const original = account.phone.replace(/^\+91/, '');
+  const [phone, setPhone] = useState(original);
+  const [email, setEmail] = useState(account.email || '');
+  const [challenge, setChallenge] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const changed = phone !== original;
+  const input = 'mt-1 mb-3 px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-900';
 
-  // If customer view, render clean customer profile
-  if (!isBroker) {
-    return (
-      <ScrollView className="flex-1 bg-white" showsVerticalScrollIndicator={false}>
-        {/* Header Bar */}
-        <View className="px-5 pt-4 pb-3 flex-row items-center justify-between border-b border-slate-100 bg-white">
-          <View className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center">
-            <UserCircle size={20} color="#0f172a" />
-          </View>
-          <Text className="text-base font-bold text-slate-900">My Profile</Text>
-          <TouchableOpacity
-            onPress={onOpenAuth}
-            className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center"
-          >
-            <Settings size={18} color="#0f172a" />
-          </TouchableOpacity>
-        </View>
+  const submit = async () => {
+    if (busy) return;
+    if (!name.trim()) return Alert.alert('Enter your name');
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return Alert.alert('Enter a valid email');
+    if (changed && !/^[6-9]\d{9}$/.test(phone)) return Alert.alert('Enter a valid 10-digit mobile number');
+    if (changed && challenge && code.length !== 6) return Alert.alert('Enter the 6-digit OTP');
+    setBusy(true);
+    try {
+      if (changed && !challenge) {
+        const response = await onRequestCode(phone);
+        setChallenge(response.challenge_id);
+        return;
+      }
+      await onSave({
+        name: name.trim(), email: email.trim(),
+        ...(provider ? { company_name: company.trim(), profile: { ...account.profile, bio: bio.trim(), tagline: tagline.trim() } } : {}),
+        ...(changed ? { phone, challenge_id: challenge, otp: code } : {}),
+      });
+      onClose();
+    } catch (error) {
+      const detail = error instanceof ApiError ? Object.values(error.body?.errors ?? {}).flat()[0] : undefined;
+      Alert.alert('Could not update profile', detail || (error instanceof Error ? error.message : 'Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
 
-        {/* Cover Photo */}
-        <View className="relative w-full h-36 bg-slate-900">
-          <Image
-            source={{
-              uri: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=80',
-            }}
-            className="w-full h-full"
-            resizeMode="cover"
-          />
-          <View className="absolute -bottom-9 left-5 w-[74px] h-[74px] rounded-full bg-slate-950 border-4 border-white items-center justify-center shadow-md">
-            <UserCircle size={36} color="#ffffff" />
-          </View>
-        </View>
-
-        {/* User Info */}
-        <View className="px-5 pt-12">
-          <Text className="text-2xl font-bold text-slate-900">{currentUser.name}</Text>
-          <Text className="text-sm text-slate-500 mt-0.5">{currentUser.email}</Text>
-          <Text className="text-xs text-slate-400 mt-1">{currentUser.phone}</Text>
-        </View>
-
-        {/* Stats Row */}
-        <View className="mx-5 mt-5 flex-row border-y border-slate-100 py-4">
-          <View className="flex-1 items-center">
-            <Text className="text-base font-black text-slate-900">{propertiesCount}</Text>
-            <Text className="text-[11px] text-slate-500 mt-0.5">Saved Homes</Text>
-          </View>
-          <View className="h-8 w-px bg-slate-200 self-center" />
-          <View className="flex-1 items-center">
-            <Text className="text-base font-black text-slate-900">{inquiriesCount}</Text>
-            <Text className="text-[11px] text-slate-500 mt-0.5">Inquiries</Text>
-          </View>
-          <View className="h-8 w-px bg-slate-200 self-center" />
-          <View className="flex-1 items-center">
-            <Text className="text-base font-black text-emerald-600">Verified</Text>
-            <Text className="text-[11px] text-slate-500 mt-0.5">Account Status</Text>
-          </View>
-        </View>
-
-        {/* Settings Links */}
-        <View className="mx-5 mt-6 rounded-2xl overflow-hidden border border-slate-200 bg-white">
-          <TouchableOpacity
-            onPress={onOpenAuth}
-            className="p-4 flex-row items-center justify-between border-b border-slate-100"
-          >
-            <Text className="text-sm font-semibold text-slate-800">Account & Profile Settings</Text>
-            <ChevronRight size={17} color="#64748b" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => Alert.alert('Help & Support', 'Contact support@investomart.com for help.')}
-            className="p-4 flex-row items-center justify-between"
-          >
-            <View className="flex-row items-center">
-              <HelpCircle size={17} color="#0f172a" />
-              <Text className="ml-2.5 text-sm font-semibold text-slate-800">Help & Support</Text>
-            </View>
-            <ChevronRight size={17} color="#64748b" />
-          </TouchableOpacity>
-        </View>
-
-        {/* Bottom Actions */}
-        <View className="px-5 mt-6 mb-8 space-y-3">
-          <TouchableOpacity
-            onPress={onOpenAdmin}
-            activeOpacity={0.85}
-            className="w-full border border-slate-300 bg-white py-3.5 rounded-full flex-row items-center justify-center mt-2.5"
-          >
-            <Settings size={16} color="#0f172a" />
-            <Text className="ml-2 text-sm font-bold text-slate-900">Admin Panel</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() =>
-              Alert.alert('Sign out', 'Sign out of this demo session?', [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Sign out', style: 'destructive', onPress: onLogout },
-              ])
-            }
-            activeOpacity={0.8}
-            className="w-full border border-red-200 bg-red-50 py-3.5 rounded-full flex-row items-center justify-center mt-2.5"
-          >
-            <LogOut size={16} color="#dc2626" />
-            <Text className="ml-2 text-sm font-bold text-red-600">Sign Out</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    );
-  }
-
-  // Restore the detailed provider profile from the earlier app experience,
-  // while continuing to populate it from the authenticated account and live
-  // listing data.
   return (
-    <ScrollView className="flex-1 bg-white" showsVerticalScrollIndicator={false}>
-      <View className="px-5 py-3 flex-row items-center justify-between border-b border-slate-100 bg-white">
-        <View className="w-9 h-9" />
-        <Text className="text-base font-bold text-slate-900 tracking-tight">Builder Profile</Text>
-        <TouchableOpacity
-          onPress={onOpenAuth}
-          activeOpacity={0.7}
-          className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center"
-        >
-          <Settings size={18} color="#0f172a" />
+    <View className="mt-4">
+      <Text className="text-xs text-slate-500">Name</Text>
+      <TextInput editable={!busy} accessibilityLabel="Name" value={name} onChangeText={setName} maxLength={120} className={input} />
+      <Text className="text-xs text-slate-500">Mobile number (+91)</Text>
+      <TextInput editable={!busy && !account.is_admin} accessibilityLabel="Mobile number" value={phone} keyboardType="phone-pad" maxLength={10}
+        onChangeText={value => { setPhone(value.replace(/\D/g, '')); setChallenge(''); setCode(''); }} className={input} />
+      {changed && !!challenge && (
+        <View>
+          <Text className="text-xs text-slate-500">OTP sent to +91 {phone}</Text>
+          <TextInput editable={!busy} accessibilityLabel="Verification code" keyboardType="number-pad" autoComplete="one-time-code"
+            value={code} onChangeText={setCode} maxLength={6} className={input} />
+          <TouchableOpacity disabled={busy} onPress={() => { setChallenge(''); setCode(''); }} className="mb-3">
+            <Text className="text-sm font-semibold text-blue-700">Request another code</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      <Text className="text-xs text-slate-500">Email</Text>
+      <TextInput editable={!busy} accessibilityLabel="Email" value={email} onChangeText={setEmail} autoCapitalize="none"
+        keyboardType="email-address" maxLength={160} className={input} />
+      {provider && <>
+        <Text className="text-xs text-slate-500">Company</Text>
+        <TextInput editable={!busy} accessibilityLabel="Company" value={company} onChangeText={setCompany} maxLength={160} className={input} />
+        <Text className="text-xs text-slate-500">Tagline</Text>
+        <TextInput editable={!busy} accessibilityLabel="Tagline" value={tagline} onChangeText={setTagline} maxLength={160} className={input} />
+        <Text className="text-xs text-slate-500">About</Text>
+        <TextInput editable={!busy} accessibilityLabel="About" multiline value={bio} onChangeText={setBio} maxLength={2000} className={input} />
+      </>}
+      <View className="flex-row items-center gap-3 mt-1">
+        <TouchableOpacity disabled={busy} onPress={onClose} className="px-4 py-3">
+          <Text className="text-slate-600 font-semibold">Cancel</Text>
+        </TouchableOpacity>
+        <TouchableOpacity disabled={busy} onPress={submit} className="flex-1 rounded-full py-3 bg-slate-950 items-center">
+          <Text className="text-white font-bold">{busy ? 'Please wait…' : changed && !challenge ? 'Send OTP' : changed ? 'Verify & Save' : 'Save Changes'}</Text>
         </TouchableOpacity>
       </View>
-
-      <BuilderProfileView
-        builderProfile={{
-          name: currentUser.companyName || currentUser.name || 'InvestorMart Provider',
-          email: currentUser.email,
-          phone: currentUser.phone,
-        }}
-        builderProperties={properties}
-        onSelectProperty={onSelectProperty}
-        favoriteIds={favoriteIds}
-        onToggleFavorite={onToggleFavorite}
-        isOwnerView
-        bottomActions={(
-          <View className="pt-4 border-t border-slate-100 mt-2 mb-8 space-y-3">
-            <TouchableOpacity
-              onPress={onOpenAdmin}
-              activeOpacity={0.85}
-              className="w-full border border-slate-300 bg-white py-3.5 rounded-full flex-row items-center justify-center"
-            >
-              <Settings size={16} color="#0f172a" />
-              <Text className="ml-2 text-sm font-bold text-slate-900">Admin Panel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => Alert.alert('Sign out', 'Sign out of this session?', [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Sign out', style: 'destructive', onPress: onLogout },
-              ])}
-              activeOpacity={0.8}
-              className="w-full border border-red-200 bg-red-50 py-3.5 rounded-full flex-row items-center justify-center mt-2.5"
-            >
-              <LogOut size={16} color="#dc2626" />
-              <Text className="ml-2 text-sm font-bold text-red-600">Sign Out</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      />
-    </ScrollView>
+    </View>
   );
+}
 
-  const activeProperties = properties.filter((property) => property.status === 'ACTIVE').length;
-  const deactivatedProperties = properties.filter((property) => property.status === 'PAUSED' || property.status === 'ARCHIVED').length;
-  const pendingProperties = properties.filter((property) => property.status === 'PENDING' || property.status === 'REJECTED').length;
-
-  // Provider profile deliberately uses live app state instead of the
-  // decorative public-builder data used elsewhere in the older UI.
+export function ProfileScreen({ listings, onOpenListings, account, saved, enquiries, onLogin, onLogout, onOpenAdmin, onSave, onRequestCode }: Props) {
+  const [editing, setEditing] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const name = account ? account.name || account.company_name || 'InvestorMart User' : 'Guest';
+  const details = [['Name', name], ['Mobile number', account?.phone], ['Email', account?.email]];
+  if (listings != null) {
+    details.push(['Company', account?.company_name], ['Tagline', String(account?.profile?.tagline ?? '')],
+      ['About', String(account?.profile?.bio ?? account?.profile?.about ?? account?.profile?.description ?? '')]);
+  }
   return (
-    <ScrollView className="flex-1 bg-white" showsVerticalScrollIndicator={false}>
-      {/* 1. Header Bar */}
-      <View className="px-5 py-3 flex-row items-center justify-between border-b border-slate-100 bg-white">
-        <View className="w-9 h-9" />
-
-        <Text className="text-base font-bold text-slate-900 tracking-tight">Builder Profile</Text>
-
-        <TouchableOpacity
-          onPress={onOpenAuth}
-          activeOpacity={0.7}
-          className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center"
-        >
-          <Settings size={18} color="#0f172a" />
-        </TouchableOpacity>
-      </View>
-
-      <View className="mx-5 mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-        <Text className="text-sm font-bold text-slate-900">Account details</Text>
-        <Text className="mt-2 text-sm font-semibold text-slate-900">{currentUser.name}</Text>
-        <Text className="mt-0.5 text-xs text-slate-600">{currentUser.email || 'Email not added'}</Text>
-        <Text className="mt-0.5 text-xs text-slate-600">{currentUser.phone}</Text>
-        <Text className="mt-2 text-[11px] font-bold uppercase tracking-wide text-emerald-700">{currentUser.providerType || 'provider'} account</Text>
-      </View>
-
-      <View className="mx-5 mt-3 flex-row rounded-2xl border border-slate-200 bg-white py-3">
-        <View className="flex-1 items-center">
-          <Text className="text-base font-black text-slate-900">{propertiesCount}</Text>
-          <Text className="mt-0.5 text-[10px] text-slate-500">Total properties</Text>
+    <ScrollView className="flex-1 bg-white" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <Text className="text-center py-4 text-lg font-bold text-slate-950">My Profile</Text>
+      <View className="items-center">
+        <Image source={listings != null ? require('../../../../assets/broker-role-building.jpg') : require('../../../../assets/landing-villa.jpg')} className="w-full h-36" resizeMode="cover" />
+        <View className="-mt-12 w-24 h-24 rounded-full border-4 border-white bg-slate-900 overflow-hidden items-center justify-center">
+          {account?.avatar_url && !imageFailed
+            ? <Image source={{ uri: account.avatar_url }} className="w-full h-full" onError={() => setImageFailed(true)} />
+            : <UserRound size={40} color="white" />}
         </View>
-        <View className="w-px bg-slate-200" />
-        <View className="flex-1 items-center">
-          <Text className="text-base font-black text-emerald-600">{activeProperties}</Text>
-          <Text className="mt-0.5 text-[10px] text-slate-500">Live</Text>
-        </View>
-        <View className="w-px bg-slate-200" />
-        <View className="flex-1 items-center">
-          <Text className="text-base font-black text-amber-600">{deactivatedProperties}</Text>
-          <Text className="mt-0.5 text-[10px] text-slate-500">Deactivated</Text>
-        </View>
-        <View className="w-px bg-slate-200" />
-        <View className="flex-1 items-center">
-          <Text className="text-base font-black text-slate-900">{inquiriesCount}</Text>
-          <Text className="mt-0.5 text-[10px] text-slate-500">Enquiries</Text>
-        </View>
-      </View>
-
-      <View className="mx-5 mt-3 rounded-2xl bg-slate-950 p-4">
-        <View className="flex-row items-center justify-between">
-          <View>
-            <Text className="text-sm font-bold text-white">Free listing plan</Text>
-            <Text className="mt-1 text-xs text-slate-300">{activeProperties} of {listingCapacity} live slots used</Text>
-            {pendingProperties > 0 && <Text className="mt-1 text-[11px] font-semibold text-amber-300">{pendingProperties} awaiting admin approval</Text>}
-          </View>
-          <View className="rounded-full bg-white/10 px-3 py-1.5">
-            <Text className="text-[10px] font-bold text-amber-300">PAYMENT SOON</Text>
-          </View>
-        </View>
-        <Text className="mt-3 text-[11px] leading-4 text-slate-400">Premium upgrades are currently in testing. Payment is not collected from this app yet.</Text>
-      </View>
-
-      <View className="mx-5 mt-5">
-        <Text className="text-sm font-bold text-slate-900">My properties</Text>
-        {properties.length === 0 ? (
-          <Text className="mt-2 text-xs text-slate-500">You have not listed a property yet.</Text>
-        ) : properties.slice(0, 5).map((property) => (
-          <TouchableOpacity
-            key={property.id}
-            disabled={!onSelectProperty}
-            onPress={() => onSelectProperty?.(property)}
-            className="mt-2 rounded-xl border border-slate-200 bg-white p-3"
-          >
-            <View className="flex-row items-center justify-between">
-              <Text className="mr-3 flex-1 text-xs font-bold text-slate-900" numberOfLines={1}>{property.title}</Text>
-              <Text className="text-[10px] font-bold text-slate-500">{property.status}</Text>
-            </View>
-            <Text className="mt-1 text-[11px] text-slate-500" numberOfLines={1}>{property.location || property.city}</Text>
+        <Text className="text-xl font-bold text-slate-950 mt-2 text-center">{name}</Text>
+        {!account && (
+          <TouchableOpacity onPress={onLogin} className="mt-3 px-9 py-3 bg-slate-950 rounded-full">
+            <Text className="font-bold text-white">Log In</Text>
           </TouchableOpacity>
+        )}
+      </View>
+      <View className="mx-5 mt-5 p-4 rounded-2xl border border-slate-200">
+        <View className="flex-row justify-between items-center">
+          <Text className="text-base font-bold text-slate-950">Basic Details</Text>
+          {account && onSave && !editing && (
+            <TouchableOpacity accessibilityLabel="Edit basic details" hitSlop={10} onPress={() => setEditing(true)} className="rounded-full p-2 bg-slate-100">
+              <Pencil size={16} color="#0f172a" />
+            </TouchableOpacity>
+          )}
+          {!account && <LockKeyhole size={16} color="#64748b" />}
+        </View>
+        {editing && account && onSave && onRequestCode ? <Editor onRequestCode={onRequestCode} account={account} onSave={onSave} onClose={() => setEditing(false)} /> :
+          details.map(([label, value]) => (
+            <View key={label} className="flex-row items-center mt-4">
+              <Text className="text-sm text-slate-500">{label}</Text>
+              <Text className="flex-1 ml-3 text-right text-sm font-semibold text-slate-900">{value || (account ? 'Not provided' : '—')}</Text>
+            </View>
+          ))}
+      </View>
+      <View className="mx-5 my-5 flex-row items-center bg-slate-50 rounded-2xl py-4">
+        {[[saved, 'Saved Homes'], [account ? enquiries : 0, 'Enquiries']].map(([count, label], i) => (
+          <View key={label} className={i ? 'flex-1 items-center border-l border-slate-200' : 'flex-1 items-center'}>
+            <Text className="text-lg font-bold text-slate-950">{count}</Text>
+            <Text className="text-xs text-slate-500">{label}</Text>
+          </View>
         ))}
       </View>
-
-      <View className="mx-5 mt-6 mb-8 space-y-3">
-        <TouchableOpacity
-          onPress={onOpenAdmin}
-          activeOpacity={0.85}
-          className="w-full border border-slate-300 bg-white py-3.5 rounded-full flex-row items-center justify-center"
-        >
-          <Settings size={16} color="#0f172a" />
-          <Text className="ml-2 text-sm font-bold text-slate-900">Admin Panel</Text>
+      <View className="mx-5 mb-8 rounded-2xl border border-slate-200">
+        {listings != null && (
+          <TouchableOpacity className="p-4 flex-row items-center border-b border-slate-100" onPress={onOpenListings}>
+            <Text className="flex-1 font-semibold text-slate-900">My Properties ({listings})</Text>
+            <ChevronRight size={18} color="#64748b" />
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity className="p-4 flex-row items-center" onPress={() => Alert.alert('Help & Support', 'Contact support@investomart.com for help.')}>
+          <HelpCircle size={18} color="#0f172a" />
+          <Text className="flex-1 ml-3 font-semibold text-slate-900">Help & Support</Text>
+          <ChevronRight size={18} color="#64748b" />
         </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() =>
-            Alert.alert('Sign out', 'Sign out of this session?', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Sign out', style: 'destructive', onPress: onLogout },
-            ])
-          }
-          activeOpacity={0.8}
-          className="w-full border border-red-200 bg-red-50 py-3.5 rounded-full flex-row items-center justify-center mt-2.5"
-        >
-          <LogOut size={16} color="#dc2626" />
-          <Text className="ml-2 text-sm font-bold text-red-600">Sign Out</Text>
-        </TouchableOpacity>
+        <View className="p-4 flex-row items-center border-t border-slate-100">
+          <Settings size={18} color="#64748b" />
+          <Text className="flex-1 ml-3 font-semibold text-slate-500">Profile Settings</Text>
+          <Text className="text-xs text-slate-500">Coming soon</Text>
+        </View>
+        {account?.is_admin && <TouchableOpacity className="p-4 border-t border-slate-100" onPress={onOpenAdmin}>
+          <Text className="font-semibold">Admin Panel</Text>
+        </TouchableOpacity>}
+        {account && <TouchableOpacity className="p-4 flex-row items-center border-t border-slate-100" onPress={() =>
+          Alert.alert('Sign out', 'Sign out of your account?', [{ text: 'Cancel' }, { text: 'Sign Out', style: 'destructive', onPress: onLogout }])}>
+          <LogOut size={18} color="#dc2626" />
+          <Text className="ml-3 font-semibold text-red-600">Sign Out</Text>
+        </TouchableOpacity>}
       </View>
     </ScrollView>
   );
-};
+}

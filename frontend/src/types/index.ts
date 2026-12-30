@@ -24,7 +24,23 @@ export type ListingType = 'Rent' | 'Sale';
 export type FurnishingType = 'Fully Furnished' | 'Semi-Furnished' | 'Unfurnished' | (string & {});
 export type PropertyStatus = 'ACTIVE' | 'PAUSED' | 'RENTED' | 'EXPIRED' | 'PLAN_HOLD' | 'PENDING' | 'DRAFT' | 'REJECTED' | 'ARCHIVED';
 
+export interface ListingProvider {
+  available?: boolean;
+  id: string;
+  name: string;
+  verified: boolean;
+  type?: string | null;
+  tagline?: string | null;
+  company?: string | null;
+  bio?: string | null;
+  logo_url?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  contacts?: Record<string, string>;
+}
+
 export interface Property {
+  provider?: ListingProvider;
   id: string;
   source?: 'native' | 'legacy_property';
   sourceId?: string;
@@ -69,7 +85,7 @@ export interface Property {
 export type InquiryStatus = 'NEW' | 'SITE_VISIT' | 'CONTACTED' | 'INTERESTED' | 'ACCEPTED';
 
 export interface Inquiry {
-  purpose?: 'enquiry' | 'visit';
+  purpose?: 'enquiry' | 'visit' | 'message' | 'callback';
   visitDate?: string;
   id: string;
   /** How the client first contacted the provider for this property. */

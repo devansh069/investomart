@@ -3,7 +3,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
 import type { ApiEnvelope } from './types';
 import type { StoredSession } from '../auth/session';
-import type { Inquiry, Property, User } from '../../types';
+import type { Inquiry, Property, User, ListingProvider } from '../../types';
 
 export interface ApiListing {
   id: string;
@@ -12,7 +12,7 @@ export interface ApiListing {
   read_only: boolean;
   reference?: string | null;
   title: string;
-  provider: { id: string; name: string; phone?: string | null; verified: boolean; type?: string | null };
+  provider: ListingProvider;
   type: string;
   listing_type?: string | null;
   bhk?: number | null;
@@ -60,6 +60,9 @@ type ApiAccount = StoredSession['account'] & {
 };
 
 export interface ProfileUpdate {
+  phone?: string;
+  challenge_id?: string;
+  otp?: string;
   name?: string;
   email?: string;
   company_name?: string;
@@ -103,10 +106,6 @@ export function mapListing(listing: ApiListing): Property {
   const developerName = typeof rawDetails['builder_name'] === 'string' && rawDetails['builder_name'].trim() !== ''
     ? rawDetails['builder_name'].trim()
     : undefined;
-  const builderOverview = typeof rawDetails['builder_overview'] === 'string' && rawDetails['builder_overview'].trim() !== ''
-    ? rawDetails['builder_overview'].trim()
-    : undefined;
-
   return {
     id: listing.id,
     source: listing.source,
@@ -120,7 +119,8 @@ export function mapListing(listing: ApiListing): Property {
     builderVerified: Boolean(listing.provider?.verified),
     builderType: listing.provider?.type || undefined,
     developerName,
-    builderOverview,
+    provider: listing.provider,
+    builderOverview: listing.provider?.bio || undefined,
     type,
     listingType: listing.listing_type?.toLowerCase().includes('rent') ? 'Rent' : 'Sale',
     bhk: (listing.bhk != null && listing.bhk > 0) ? listing.bhk : undefined,
@@ -185,11 +185,21 @@ export async function requestOtp(phone: string, countryCode = '+91'): Promise<Ot
   return response.data;
 }
 
+export async function requestPhoneChangeOtp(accessToken: string, phone: string): Promise<OtpChallenge> {
+  const response = await apiRequest<OtpChallenge>('me/phone/otp', { method: 'POST', accessToken, body: { phone } });
+  return response.data;
+}
+
+export async function fetchInquiryCount(accessToken: string): Promise<number> {
+  const response = await apiRequest<{ account: ApiAccount }>('me', { accessToken });
+  return response.data.account.inquiries_count ?? 0;
+}
+
 export async function verifyOtp(challengeId: string, phone: string, otp: string): Promise<StoredSession> {
-  const response = await apiRequest<{ access_token: string; account: ApiAccount }>('auth/otp/verify', {
+  const response = await apiRequest<{ access_token: string; expires_at: string; account: ApiAccount }>('auth/otp/verify', {
     method: 'POST', body: { challenge_id: challengeId, phone, otp },
   });
-  return { accessToken: response.data.access_token, account: response.data.account };
+  return { accessToken: response.data.access_token, expiresAt: response.data.expires_at, account: response.data.account };
 }
 
 export async function updateMyProfile(token: string, updates: ProfileUpdate): Promise<StoredSession['account']> {

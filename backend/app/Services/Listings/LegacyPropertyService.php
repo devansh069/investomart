@@ -119,10 +119,21 @@ class LegacyPropertyService
         $locality = isset($data['locality_id'])
             ? DB::table('localities')->where('lid', $data['locality_id'])->where('lcity', (string) $city?->id)->first()
             : $this->localityByDisplayName((string) ($data['location'] ?? ''), (string) $city?->id);
-        if ($category === null || $city === null || $locality === null) {
+        if ($category === null || $city === null || (int) $city->status !== 1 || $locality === null) {
             throw ValidationException::withMessages(['location' => ['Choose a valid property category, city, and locality.']]);
         }
 
+        $project = null;
+        if (isset($data['parent_project_id'])) {
+            $project = DB::table('project')->where('id', $data['parent_project_id'])
+                ->where('city', $city->id)->where('status', 1)->first();
+            if (! $project) {
+                throw ValidationException::withMessages(['parent_project_id' => 'Choose an active project in the selected city.']);
+            }
+        }
+        if (strlen((string) ($data['unit_size'] ?? $data['plot_area_unit'] ?? $data['area'] ?? '')) > 10) {
+            throw ValidationException::withMessages(['unit_size' => 'Unit size must fit in 10 characters.']);
+        }
         $price = (string) $data['price'];
         $gallery = array_values(array_filter($data['gallery_images'] ?? [], 'is_string'));
         $images = array_pad(array_slice($gallery, 0, 7), 7, null);
@@ -135,23 +146,22 @@ class LegacyPropertyService
             'pro_name' => $data['title'],
             'pro_city' => (string) $city->id,
             'por_location' => (string) $locality->lid,
-            'por_builder' => $provider->company_name ?: $provider->name ?: 'InvestorMart Provider',
+            'por_builder' => (string) ($project->builder ?? $data['developer'] ?? ''),
+            'property_type' => $category->name,
+            'avg_price' => $data['average_price'] ?? null,
             'por_size' => (string) ($data['area'] ?? ''),
             'por_sq1' => (string) ($data['area_unit'] ?? 'Sq Ft'),
-            'por_plan' => (string) ($data['furnishing'] ?? ''),
+            'por_plan' => (string) ($data['plan'] ?? ''),
+            'pro_ptype' => $data['furnishing'] ?? null,
             'por_inr' => $price,
             'por_money' => $price,
-            'por_unit' => $data['price_unit'] ?? 'Total Price',
+            'por_unit' => $data['price_unit'] ?? ($listingType === '1' ? 'Per month' : 'Total Price'),
             'ppunit' => $data['price_per_unit'] ?? null,
-            'por_sq2' => (string) ($data['plot_area_unit'] ?? ''),
-            'por_sub' => (string) ($data['sub_type'] ?? ''),
-            'por_bed' => (string) ($data['configuration'] ?? $data['bedrooms'] ?? ''),
+            'por_sq2' => (string) ($data['unit_size'] ?? $data['plot_area_unit'] ?? $data['area'] ?? ''),
+            'por_sub' => (string) ($data['sub_type'] ?? $data['configuration'] ?? ''),
+            'por_bed' => (string) ($data['bedrooms'] ?? mb_substr($data['configuration'] ?? '', 0, 10)),
             'pro_bath' => $data['bathrooms'] ?? null,
             'pro_bal' => $data['balconies'] ?? null,
-            // A real S3 filename is required in production. Until device
-            // upload is wired, leave the legacy filename empty so the mobile
-            // client uses its existing visual fallback rather than requesting
-            // a non-existent object from S3.
             'por_logo' => $data['cover_image'] ?? null,
             'por_contact' => $data['contact_phone'],
             'por_overview' => $data['description'] ?? null,
@@ -170,7 +180,7 @@ class LegacyPropertyService
             'pro_pstatus' => $data['possession_status'] ?? null,
             'pro_locmap' => $data['map_location'] ?? null,
             'amenities' => implode(',', $this->amenityIds($data)),
-            'floor_number' => $data['floor_number'] ?? null,
+            'floorNumber' => $data['floor_number'] ?? null,
             'totalFloorNumber' => $data['total_floors'] ?? null,
             'transactionType' => $data['transaction_type'] ?? null,
             'property_age' => $data['property_age'] ?? null,
@@ -203,8 +213,9 @@ class LegacyPropertyService
             'additional_rooms' => $data['additional_rooms'] ?? null,
             'water_availability' => $data['water_availability'] ?? null,
             'status_of_electricity' => $data['status_of_electricity'] ?? null,
-            'proj' => $data['project_name'] ?? null,
-            'projid' => $data['project_id'] ?? 0,
+            'proj' => $project->name ?? $data['project_name'] ?? null,
+            'project_id' => $project->id ?? null,
+            'projid' => (int) ($project->projid ?? $data['project_id'] ?? 0),
             'video_link' => $data['video_link'] ?? null,
             'reserve_Parking' => ! empty($data['reserved_parking']) ? 1 : 0,
             'visitor_Parking' => ! empty($data['visitor_parking']) ? 1 : 0,
@@ -312,7 +323,9 @@ class LegacyPropertyService
     /** @param array<string, mixed> $payload */
     private function insertProperty(array $payload): int
     {
-        $idColumn = DB::selectOne("SHOW COLUMNS FROM `property` WHERE Field = 'pro_id'");
+        $idColumn = DB::getDriverName() === 'mysql'
+            ? DB::selectOne("SHOW COLUMNS FROM `property` WHERE Field = 'pro_id'")
+            : null;
         $isAutoIncrement = str_contains(strtolower((string) ($idColumn->Extra ?? '')), 'auto_increment');
 
         if ($isAutoIncrement) {

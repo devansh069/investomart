@@ -290,6 +290,8 @@ export const InquiriesScreen: React.FC<InquiriesScreenProps> = ({
                   </View>
                 </View>
 
+                {inq.purpose === 'callback' && <Text className="text-xs font-bold text-blue-700 my-1">Callback requested</Text>}
+                {inq.purpose === 'message' && <Text className="text-xs font-bold text-blue-700 my-1">Message</Text>}
                 {inq.purpose === 'visit' && (
                   <Text className="text-xs font-bold text-blue-700 my-1">
                     Visit requested{inq.visitDate ? ' · ' + inq.visitDate : ''}

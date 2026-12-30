@@ -45,6 +45,8 @@ Route::prefix('v1')->group(function (): void {
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('/me', [AuthController::class, 'me']);
         Route::put('/me/location-permission', [AuthController::class, 'updateLocationPermission']);
+        Route::post('/me/phone/otp', [AuthController::class, 'requestOtp'])
+            ->middleware('throttle:otp.request')->name('profile.phone.otp');
         Route::patch('/me', [AuthController::class, 'updateMe']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
 

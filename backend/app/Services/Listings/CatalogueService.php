@@ -68,10 +68,9 @@ class CatalogueService
             return $native->values();
         }
 
-        $legacy = DB::table('property')
-            ->where('userid', (string) $provider->legacy_user_id)
-            ->where('is_delete', 0)
-            ->orderByDesc('time')
+        $legacy = $this->baseLegacyQuery(false)
+            ->where('p.userid', (string) $provider->legacy_user_id)
+            ->orderByDesc('p.time')
             ->get()
             ->map(fn (object $property): array => $this->presenter->legacy($property, false));
 
@@ -107,7 +106,7 @@ class CatalogueService
         return $query->latest();
     }
 
-    private function baseLegacyQuery(): Builder
+    private function baseLegacyQuery(bool $publicOnly = true): Builder
     {
         return DB::table('property as p')
             ->leftJoin('city as c', 'p.pro_city', '=', 'c.id')
@@ -116,7 +115,7 @@ class CatalogueService
             ->leftJoin('prperty_for as pf', 'p.pro_for', '=', 'pf.id')
             ->select(['p.*', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type'])
             ->where('p.is_delete', 0)
-            ->where('p.status', 1);
+            ->when($publicOnly, fn (Builder $query) => $query->where('p.status', 1));
     }
 
     private function legacyQuery(Request $request): Builder
