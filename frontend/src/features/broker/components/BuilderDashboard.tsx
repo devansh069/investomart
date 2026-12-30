@@ -135,12 +135,12 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
                   </Text>
                   <View
                     className={`px-2 py-0.5 rounded-md ${
-                      prop.status === 'ACTIVE' ? 'bg-emerald-50 border border-emerald-200' : prop.status === 'RENTED' ? 'bg-slate-100' : 'bg-amber-50 border border-amber-200'
+                      prop.status === 'REJECTED' ? 'bg-red-50 border border-red-200' : prop.status === 'ACTIVE' ? 'bg-emerald-50 border border-emerald-200' : prop.status === 'RENTED' ? 'bg-slate-100' : 'bg-amber-50 border border-amber-200'
                     }`}
                   >
                     <Text
                       className={`text-[9px] font-black uppercase ${
-                        prop.status === 'ACTIVE' ? 'text-emerald-700' : prop.status === 'RENTED' ? 'text-slate-600' : 'text-amber-700'
+                        prop.status === 'REJECTED' ? 'text-red-700' : prop.status === 'ACTIVE' ? 'text-emerald-700' : prop.status === 'RENTED' ? 'text-slate-600' : 'text-amber-700'
                       }`}
                     >
                       {prop.status === 'CHANGES_REQUESTED' ? 'Edits requested' : prop.status}
