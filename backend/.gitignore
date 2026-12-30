@@ -24,3 +24,4 @@ Homestead.yaml
 Thumbs.db
 !database/schema/
 !database/schema/mysql-schema.sql
+/property_folder/property_gallary/

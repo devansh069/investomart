@@ -1,5 +1,6 @@
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
 import React, { useState } from 'react';
-import { Image, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { Bath, BedDouble, Heart, MapPin, Maximize, ShieldCheck } from 'lucide-react-native';
 
 import { Property } from '../../../types';
@@ -22,7 +23,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   isFavorite = false,
   variant = 'grid',
 }) => {
-  const [imageError, setImageError] = useState(false);
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
 
   const hasBhk = property.bhk != null && property.bhk > 0;
   const hasBaths = property.bathrooms != null && property.bathrooms > 0;
@@ -48,7 +49,11 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
     : `${property.bhk} BHK`;
 
   const areaUnitLabel = property.areaUnit || 'sq.ft';
-  const imageSource = { uri: imageError || !property.imageUrl ? FALLBACK_IMAGE : property.imageUrl };
+  const uri = [property.imageUrl, ...(property.additionalImages ?? [])].find(url => url && !failed.has(url)) || FALLBACK_IMAGE;
+  const imageSource = { uri };
+  const tryNextPhoto = () => {
+    if (uri !== FALLBACK_IMAGE) setFailed(previous => new Set(previous).add(uri));
+  };
 
   const renderSpecs = () => {
     if (!hasAnySpecs) return null;
@@ -116,9 +121,9 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
         className="flex-row bg-white rounded-2xl border border-slate-100 p-2.5 mb-3 shadow-xs"
       >
         <View className="relative">
-          <Image
+          <PropertyPhoto
             source={imageSource}
-            onError={() => setImageError(true)}
+            onError={tryNextPhoto}
             className="w-36 h-32 rounded-xl bg-slate-100"
             resizeMode="cover"
           />
@@ -183,9 +188,9 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       className="w-56 mr-3 overflow-hidden rounded-2xl bg-white border border-slate-100 shadow-xs"
     >
       <View className="relative">
-        <Image
+        <PropertyPhoto
           source={imageSource}
-          onError={() => setImageError(true)}
+          onError={tryNextPhoto}
           className="w-full h-32 bg-slate-100"
           resizeMode="cover"
         />

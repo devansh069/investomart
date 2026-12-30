@@ -5,14 +5,17 @@ namespace App\Http\Controllers\Api\V1\Auth;
 use App\Contracts\Messaging\OtpSender;
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Models\Account;
+use App\Models\Inquiry;
 use App\Models\OtpChallenge;
 use App\Services\Accounts\AccountProvisioner;
 use App\Services\Support\PhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class AuthController extends ApiController
 {
@@ -20,6 +23,10 @@ class AuthController extends ApiController
     {
         $validated = $request->validate(['phone' => ['required', 'string', 'max:30'], 'country_code' => ['nullable', 'string', 'max:8']]);
         $phone = PhoneNumber::normalize($validated['phone'], $validated['country_code'] ?? '+91');
+        $changingPhone = $request->routeIs('profile.phone.otp');
+        if ($changingPhone) {
+            $this->checkNewPhone($request->user(), $phone['phone']);
+        }
         $localTestOtp = $this->localTestOtp($phone['phone']);
 
         if ($localTestOtp === null) {
@@ -63,7 +70,7 @@ class AuthController extends ApiController
         $challenge = OtpChallenge::query()->create([
             'id' => (string) Str::uuid(), 'country_code' => $phone['country_code'], 'phone' => $phone['phone'],
             'code_hash' => Hash::make($otp), 'sent_at' => now(), 'expires_at' => $expiry,
-            'request_fingerprint' => hash('sha256', $request->ip().'|'.$request->userAgent()),
+            'request_fingerprint' => $changingPhone ? 'profile:'.$request->user()->id : hash('sha256', $request->ip().'|'.$request->userAgent()),
         ]);
 
         try {
@@ -100,6 +107,9 @@ class AuthController extends ApiController
         ]);
         $phone = PhoneNumber::normalize($validated['phone']);
         $challenge = OtpChallenge::query()->whereKey($validated['challenge_id'])->where('phone', $phone['phone'])->first();
+        if (str_starts_with((string) $challenge?->request_fingerprint, 'profile:')) {
+            return $this->failure('Use a login OTP to sign in.', 'OTP_INVALID', 422);
+        }
 
         if ($challenge === null || $challenge->verified_at !== null || $challenge->expires_at->isPast()) {
             return $this->failure('This OTP has expired. Request a new one.', 'OTP_EXPIRED', 422);
@@ -125,15 +135,60 @@ class AuthController extends ApiController
         $requiresRoleSelection = (bool) ($account->getAttribute('requires_role_selection') ?? false);
         unset($account->requires_role_selection);
         $account->forceFill(['phone_verified_at' => now()])->save();
+        Inquiry::linkPendingFor($account);
         $account->setAttribute('requires_role_selection', $requiresRoleSelection);
-        $token = $account->createToken('mobile-app', ['*'], now()->addDays(30))->plainTextToken;
+        $expiresAt = now()->addMinutes(config('sanctum.expiration'));
+        $token = $account->createToken('mobile-app', ['*'], $expiresAt)->plainTextToken;
 
-        return $this->success(['access_token' => $token, 'token_type' => 'Bearer', 'account' => $this->account($account)]);
+        return $this->success(['access_token' => $token, 'expires_at' => $expiresAt->toIso8601String(), 'token_type' => 'Bearer', 'account' => $this->account($account)]);
     }
 
     public function me(Request $request): JsonResponse
     {
-        return $this->success(['account' => $this->account($request->user())]);
+        $token = $request->user()->currentAccessToken();
+        $deadline = $token->created_at->copy()->addMinutes(config('sanctum.expiration'));
+
+        return $this->success([
+            'account' => $this->account($request->user()),
+            'expires_at' => $deadline->min($token->expires_at ?? $deadline)->toIso8601String(),
+        ]);
+    }
+
+    public function updateLocationPermission(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'location_permission' => ['required', Rule::in(['granted', 'denied', 'undetermined'])],
+        ]);
+        $request->user()->fill($validated)->save();
+
+        return $this->success($validated);
+    }
+
+    private function checkNewPhone(Account $account, string $phone): void
+    {
+        if ($account->isAdmin() || in_array($phone, config('investormart.admin_mobile_numbers', []), true)
+            || Account::query()->where('phone', $phone)->exists()
+            || DB::table('app_users')->where('mobile_number', $phone)->exists()) {
+            throw ValidationException::withMessages(['phone' => 'This number cannot be used for this account.']);
+        }
+    }
+
+    private function verifyPhoneChange(Account $account, array $input): void
+    {
+        $phone = PhoneNumber::normalize($input['phone']);
+        $this->checkNewPhone($account, $phone['phone']);
+        $challenge = OtpChallenge::query()->whereKey($input['challenge_id'])
+            ->where('request_fingerprint', 'profile:'.$account->id)
+            ->where('phone', $phone['phone'])->whereNull('verified_at')->where('expires_at', '>', now());
+        $attempt = clone $challenge;
+        if (! $attempt->where('attempts', '<', config('investormart.otp.max_attempts'))->increment('attempts')
+            || ! Hash::check($input['otp'], $challenge->value('code_hash'))
+            || ! $challenge->update(['verified_at' => now()])) {
+            throw ValidationException::withMessages(['otp' => 'Invalid or expired verification code.']);
+        }
+        $account->phone = $phone['phone'];
+        $account->country_code = $phone['country_code'];
+        $account->phone_verified_at = now();
     }
 
     public function updateMe(Request $request, AccountProvisioner $provisioner): JsonResponse
@@ -141,6 +196,9 @@ class AuthController extends ApiController
         /** @var Account $account */
         $account = $request->user();
         $validated = $request->validate([
+            'phone' => ['sometimes', 'required', 'string', 'max:30'],
+            'challenge_id' => ['required_with:phone', 'uuid'],
+            'otp' => ['required_with:phone', 'digits:6'],
             'name' => ['nullable', 'string', 'max:120'], 'email' => ['nullable', 'email:rfc', 'max:160'],
             'company_name' => ['nullable', 'string', 'max:160'], 'avatar_url' => ['nullable', 'url', 'max:2048'],
             'preferred_city' => ['nullable', 'string', 'max:120'],
@@ -148,6 +206,11 @@ class AuthController extends ApiController
             'role' => ['nullable', Rule::in(['client', 'builder', 'owner', 'broker'])],
             'profile' => ['nullable', 'array'],
         ]);
+
+        if (isset($validated['phone'])) {
+            $this->verifyPhoneChange($account, $validated);
+        }
+        unset($validated['phone'], $validated['challenge_id'], $validated['otp']);
 
         if ($account->isAdmin()) {
             unset($validated['role']);
@@ -180,6 +243,7 @@ class AuthController extends ApiController
             'id' => (string) $account->id, 'phone' => $account->country_code.$account->phone,
             'country_code' => $account->country_code, 'name' => $account->name, 'email' => $account->email,
             'role' => $account->role, 'provider_type' => $account->provider_type,
+            'inquiries_count' => Inquiry::query()->where('client_account_id', $account->id)->count(),
             'company_name' => $account->company_name, 'avatar_url' => $account->avatar_url,
             'preferred_city' => $account->preferred_city,
             'location_prompted' => $account->location_prompted_at !== null || filled($account->preferred_city),

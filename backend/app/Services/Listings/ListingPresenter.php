@@ -2,6 +2,7 @@
 
 namespace App\Services\Listings;
 
+use App\Models\Account;
 use App\Models\Listing;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -11,10 +12,10 @@ class ListingPresenter
     /** @var array<string, string>|null */
     private ?array $amenityLookup = null;
 
-    /** @var array<string, array{name: string, overview: string}>|null */
+    /** @var array<string, array{name: string}>|null */
     private ?array $builderLookup = null;
 
-    /** @var array<string, array{name: string, phone: ?string, type: ?string}>|null */
+    /** @var array<string, array<string, mixed>>|null */
     private ?array $userLookup = null;
 
     /** @var array<string, string>|null */
@@ -26,6 +27,14 @@ class ListingPresenter
         $listing->loadMissing(['provider', 'media']);
         $images = $listing->media->map(fn ($media): ?string => $media->url ?: $this->mediaUrl($media->object_key))->filter()->values()->all();
         $primary = $listing->primary_image_url ?: ($images[0] ?? null);
+        $details = $listing->details ?? [];
+        foreach ($details as $key => $value) {
+            if (preg_match('/phone|mobile|whatsapp|email|contact|website/i', $key)) {
+                unset($details[$key]);
+            } elseif (is_string($value) && $key !== 'video_url') {
+                $details[$key] = PublicProvider::text($value);
+            }
+        }
 
         return [
             'id' => 'native:'.$listing->id,
@@ -34,13 +43,7 @@ class ListingPresenter
             'reference' => $listing->reference,
             'read_only' => false,
             'title' => $listing->title,
-            'provider' => [
-                'id' => (string) $listing->provider_account_id,
-                'name' => $listing->provider?->company_name ?: $listing->provider?->name ?: 'InvestorMart Provider',
-                'phone' => $listing->contact_phone ?: $listing->provider?->phone,
-                'verified' => $listing->provider?->phone_verified_at !== null,
-                'type' => $listing->provider?->provider_type,
-            ],
+            'provider' => PublicProvider::make($listing->provider),
             'type' => $listing->property_type,
             'listing_type' => $listing->listing_type,
             'bhk' => $this->bedrooms($listing->bedrooms),
@@ -55,7 +58,7 @@ class ListingPresenter
             'city' => $listing->city,
             'location' => $listing->location,
             'address' => $listing->address,
-            'description' => $listing->description,
+            'description' => PublicProvider::text($listing->description),
             'amenities' => $listing->amenities ?? [],
             'image_url' => $primary,
             'images' => $images,
@@ -66,23 +69,15 @@ class ListingPresenter
             'posted_at' => $listing->created_at?->toIso8601String(),
             'views_count' => $listing->views_count,
             'inquiries_count' => 0,
-            'details' => $listing->details ?? [],
+            'details' => $details,
         ];
     }
 
     /** @param object $property @return array<string, mixed> */
     public function legacy(object $property, bool $readOnly = true): array
     {
-        $galleryImages = array_values(array_filter(array_map(
-            fn (string $key): ?string => $this->legacyUrl(
-                $property->{$key} ?? null,
-                $key === 'por_baner' ? 'property_folder/prperty_baner' : null,
-            ),
-            ['por_baner', 'por_img_1', 'por_img_2', 'por_img_3', 'por_img_4', 'por_img_5', 'por_img_6', 'por_img_7'],
-        )));
-        $galleryImages = array_values(array_unique($galleryImages));
-        $logoUrl = $this->legacyUrl($property->por_logo ?? null, 'property_folder/propety_logo');
-        $image = $galleryImages[0] ?? $logoUrl;
+        $galleryImages = LegacyMedia::images($property);
+        $image = $galleryImages[0] ?? LegacyMedia::urls($property->por_logo ?? null, 'property_folder/propety_logo')[0] ?? null;
 
         $amenities = $this->legacyAmenities($property);
         $price = $this->legacyPrice($property);
@@ -93,9 +88,11 @@ class ListingPresenter
         $furnishing = $this->legacyFurnishing($property);
         $address = $this->firstNonEmpty($property->por_locationmap ?? null, $property->landmarks ?? null);
         $areaUnit = $this->legacyAreaUnit($property->por_sq1 ?? null);
-        $details = $this->legacyDetails($property, $provider['builder_name'], $provider['builder_overview']);
+        $details = $this->legacyDetails($property, $provider['builder_name']);
+        unset($provider['builder_name']);
 
-        $bhk = $this->bedrooms($property->por_bed ?? $property->configuration ?? null);
+        $bhk = $this->bedrooms($this->firstNonEmpty($property->por_bed ?? null, $property->configuration ?? null));
+        $hasDeposit = preg_match('/^Security Deposit: ([0-9.]+)$/', (string) ($property->por_other_pro ?? ''), $deposit);
         $bathrooms = $this->positiveNumeric($property->pro_bath ?? null);
         $areaSqft = $this->positiveNumeric($this->firstNonEmpty($property->por_size ?? null, $property->super_area ?? null));
 
@@ -105,14 +102,12 @@ class ListingPresenter
             'source_id' => (string) $property->pro_id,
             'reference' => 'IM-'.$property->pro_id,
             'read_only' => $readOnly,
+            ...($readOnly ? [] : [
+                'review_note' => $property->rejection_reason ?? null,
+                'review_version' => $property->review_version ?? 0,
+            ]),
             'title' => $this->firstNonEmpty($property->pro_name ?? null, $property->proj ?? null) ?? 'Property listing',
-            'provider' => [
-                'id' => (string) ($property->userid ?? ''),
-                'name' => $provider['name'],
-                'phone' => $provider['phone'],
-                'verified' => $provider['verified'],
-                'type' => $provider['type'],
-            ],
+            'provider' => $provider,
             'type' => $this->firstNonEmpty($property->resolved_property_type ?? null, $property->property_type ?? null, $property->pro_type ?? null) ?? 'Property',
             'listing_type' => $listingType,
             'bhk' => $bhk,
@@ -120,17 +115,18 @@ class ListingPresenter
             'bathrooms' => $bathrooms,
             'price' => $price,
             'price_display' => $price === null ? null : $this->formatIndianPrice($price, $listingType),
-            'deposit' => null,
+            'deposit' => $hasDeposit ? (float) $deposit[1] : null,
             'area_sqft' => $areaSqft,
             'area_unit' => $areaUnit,
             'furnishing' => $furnishing,
             'city' => $this->firstNonEmpty($property->resolved_city ?? null, $property->pro_city ?? null) ?? '',
             'location' => $this->firstNonEmpty($property->resolved_location ?? null, $property->por_location ?? null) ?? '',
             'address' => $address,
-            'description' => $this->firstNonEmpty($property->por_overview ?? null),
+            'description' => PublicProvider::text($property->por_overview ?? null),
             'amenities' => $amenities,
             'image_url' => $image,
             'images' => $galleryImages,
+            'project_media' => $property->projectMedia ?? [],
             'status' => $this->legacyWorkflowStatus($property),
             'approval_status' => $this->legacyApprovalStatus($property),
             'provider_status' => in_array(($property->mobile_status ?? null), ['paused', 'archived'], true) ? $property->mobile_status : 'active',
@@ -283,14 +279,15 @@ class ListingPresenter
         return $result;
     }
 
-    /** @return array{name: ?string, phone: ?string, verified: bool, type: ?string, builder_name: ?string, builder_overview: ?string} */
     private function legacyProvider(object $property): array
     {
-        $users = $this->loadUserLookup();
-        $builders = $this->loadBuilderLookup();
-
         $userId = trim((string) ($property->userid ?? ''));
-        $user = ($userId !== '' && isset($users[$userId])) ? $users[$userId] : null;
+        $provider = $this->loadUserLookup()[$userId] ?? null;
+        if ($provider === null) {
+            $provider = PublicProvider::make(null, null, $userId);
+            $provider['phone'] = PublicProvider::mask($property->por_contact ?? null);
+        }
+        $builders = $this->loadBuilderLookup();
 
         $rawBuilder = trim((string) ($property->por_builder ?? ''));
         $isPlaceholder = in_array($rawBuilder, ['', '-1', '0', 'null', 'NULL'], true);
@@ -301,26 +298,11 @@ class ListingPresenter
         $nonNumericBuilderName = (! $isPlaceholder && ! preg_match('/^-?\d+$/', $rawBuilder)) ? $rawBuilder : null;
         $builderName = $builder['name'] ?? $nonNumericBuilderName;
 
-        $providerName = $this->firstNonEmpty(
-            $user['name'] ?? null,
-            $builderName,
-        );
+        // A development company is distinct from the person who posted a listing.
+        $provider['builder_name'] = PublicProvider::text($builderName);
+        $provider['verified'] = (int) ($property->is_verified ?? 0) === 1;
 
-        $phoneFromBuilderCol = (preg_match('/^\d{10,12}$/', $rawBuilder) === 1) ? $rawBuilder : null;
-        $phone = $this->firstNonEmpty(
-            $property->por_contact ?? null,
-            $user['phone'] ?? null,
-            $phoneFromBuilderCol,
-        );
-
-        return [
-            'name' => $providerName,
-            'phone' => $phone,
-            'verified' => (int) ($property->is_verified ?? 0) === 1,
-            'type' => $user['type'] ?? ($builder !== null ? 'builder' : null),
-            'builder_name' => $builderName,
-            'builder_overview' => $builder['overview'] ?? null,
-        ];
+        return $provider;
     }
 
     private function legacyFurnishing(object $property): ?string
@@ -328,7 +310,7 @@ class ListingPresenter
         $raw = $this->firstNonEmpty($property->pro_ptype ?? null);
         if ($raw === null) {
             $plan = $this->firstNonEmpty($property->por_plan ?? null);
-            if ($plan !== null && strcasecmp($plan, 'New') !== 0) {
+            if ($plan !== null && str_contains(strtolower($plan), 'furnish')) {
                 $raw = $plan;
             }
         }
@@ -359,7 +341,7 @@ class ListingPresenter
     }
 
     /** @return array<string, mixed> */
-    private function legacyDetails(object $property, ?string $builderName, ?string $builderOverview): array
+    private function legacyDetails(object $property, ?string $builderName): array
     {
         $floor = $this->firstNonEmpty($property->floor_number ?? null);
         if ($floor === null && ! blank($property->floorNumber ?? null) && (int) $property->floorNumber > 0) {
@@ -396,11 +378,28 @@ class ListingPresenter
             'water_availability' => $this->firstNonEmpty($property->water_availability ?? null),
             'electricity_status' => $this->firstNonEmpty($property->status_of_electricity ?? null),
             'additional_rooms' => $this->firstNonEmpty($property->additional_rooms ?? null),
+            'project_name' => PublicProvider::text($property->proj ?? null),
             'video_url' => $this->firstNonEmpty($property->video_link ?? null),
             'builder_name' => $builderName,
-            'builder_overview' => $builderOverview,
             'legacy_project_id' => $property->project_id ?? $property->projid ?? null,
         ];
+
+        if (($property->source ?? null) === 'mobile') {
+            foreach ([
+                'sub_type' => 'por_sub', 'configuration' => 'configuration', 'unit_size' => 'por_sq2',
+                'total_floors' => 'totalFloorNumber', 'plan' => 'por_plan', 'possession_date' => 'pro_posdate',
+                'completion_date' => 'completiondatem', 'available_from_month' => 'availFromMonth',
+                'price_unit' => 'por_unit', 'price_per_unit' => 'ppunit', 'average_price' => 'avg_price',
+                'project_area' => 'project_area', 'super_area' => 'super_area', 'total_units' => 'total_unit',
+                'total_towers' => 'total_tower', 'pooja_rooms' => 'pooja_rooms', 'study_rooms' => 'study_rooms',
+                'servant_rooms' => 'servant_rooms', 'other_rooms' => 'others_rooms', 'landmarks' => 'landmarks',
+                'nearby_bus' => 'bus', 'nearby_railway' => 'rls', 'nearby_atm' => 'atm', 'nearby_school' => 'school',
+                'nearby_hospital' => 'hospital', 'other_features' => 'por_other_feat', 'rent_details' => 'por_rent',
+                'broker_excuse' => 'brokerExcuse', 'flat_view' => 'flat_view',
+            ] as $label => $column) {
+                $candidates[$label] = PublicProvider::text($property->{$column} ?? null);
+            }
+        }
 
         return array_filter($candidates, static fn ($val): bool => $val !== null && $val !== '');
     }
@@ -433,7 +432,7 @@ class ListingPresenter
         return $this->amenityLookup;
     }
 
-    /** @return array<string, array{name: string, overview: string}> */
+    /** @return array<string, array{name: string}> */
     private function loadBuilderLookup(): array
     {
         if ($this->builderLookup !== null) {
@@ -441,11 +440,9 @@ class ListingPresenter
         }
         $this->builderLookup = [];
         if (Schema::hasTable('builder_img')) {
-            foreach (DB::table('builder_img')->select('cid', 'cname', 'overview')->get() as $row) {
-                $plainOverview = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags((string) ($row->overview ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
+            foreach (DB::table('builder_img')->select('cid', 'cname')->get() as $row) {
                 $this->builderLookup[(string) $row->cid] = [
                     'name' => trim((string) $row->cname),
-                    'overview' => $plainOverview,
                 ];
             }
         }
@@ -453,21 +450,24 @@ class ListingPresenter
         return $this->builderLookup;
     }
 
-    /** @return array<string, array{name: string, phone: ?string, type: ?string}> */
     private function loadUserLookup(): array
     {
         if ($this->userLookup !== null) {
             return $this->userLookup;
         }
         $this->userLookup = [];
-        if (Schema::hasTable('app_users')) {
-            foreach (DB::table('app_users')->select('id', 'name', 'mobile_number', 'user_type')->get() as $row) {
-                $this->userLookup[(string) $row->id] = [
-                    'name' => trim((string) ($row->name ?? '')),
-                    'phone' => $this->firstNonEmpty($row->mobile_number ?? null),
-                    'type' => $this->firstNonEmpty($row->user_type ?? null),
-                ];
-            }
+        if (! Schema::hasTable('app_users')) {
+            return [];
+        }
+        $columns = array_intersect(['id', 'name', 'company_name', 'description', 'mobile_number',
+            'Mobile', 'email', 'Address', 'user_type'], Schema::getColumnListing('app_users'));
+        $users = DB::table('app_users')->where('status', 1)->where('isdelete', 0)
+            ->whereIn('id', DB::table('property')->select('userid')->distinct())
+            ->get(array_values($columns));
+        $accounts = Account::query()->whereIn('legacy_user_id', $users->pluck('id'))->where('is_active', true)
+            ->get()->keyBy('legacy_user_id');
+        foreach ($users as $user) {
+            $this->userLookup[$user->id] = PublicProvider::make($accounts->get($user->id), $user, (string) $user->id);
         }
 
         return $this->userLookup;
@@ -492,7 +492,7 @@ class ListingPresenter
     private function legacyWorkflowStatus(object $property): string
     {
         return match ($property->mobile_status ?? null) {
-            'rejected' => 'REJECTED', 'paused' => 'PAUSED', 'archived' => 'ARCHIVED',
+            'changes_requested' => 'CHANGES_REQUESTED', 'rejected' => 'REJECTED', 'paused' => 'PAUSED', 'archived' => 'ARCHIVED',
             'pending' => 'PENDING', default => (int) ($property->status ?? 0) === 1 ? 'ACTIVE' : 'PENDING',
         };
     }
@@ -507,29 +507,6 @@ class ListingPresenter
         $display = '₹'.number_format($price, 0, '.', ',');
 
         return strtolower($listingType) === 'rent' && $period !== null ? $display.' '.$period : $display;
-    }
-
-    private function legacyUrl(?string $value, ?string $overridePrefix = null): ?string
-    {
-        if (blank($value)) {
-            return null;
-        }
-        if (filter_var($value, FILTER_VALIDATE_URL)) {
-            return $value;
-        }
-        $base = config('investormart.legacy_media_base_url');
-
-        if (blank($base)) {
-            return null;
-        }
-
-        $path = ltrim($value, '/');
-        if (! str_contains($path, '/')) {
-            $prefix = $overridePrefix ?: config('investormart.legacy_property_media_prefix');
-            $path = blank($prefix) ? $path : trim($prefix, '/').'/'.$path;
-        }
-
-        return $base.'/'.$path;
     }
 
     private function mediaUrl(?string $objectKey): ?string

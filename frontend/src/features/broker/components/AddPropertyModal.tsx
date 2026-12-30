@@ -1,20 +1,32 @@
-import React, { useMemo, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
+import React, { useEffect, useState } from 'react';
+import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import { ArrowLeft, ArrowRight, Building, Building2, Check, CheckCircle2, Compass, Home, ImagePlus, Trash2 } from 'lucide-react-native';
-import { allAmenitiesList } from '../../../mock/data';
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, ImagePlus, Trash2 } from 'lucide-react-native';
+import { loadPropertyOptions, PropertyPicker, type Option } from './PropertyPicker';
 import { ApiError } from '../../../core/api/client';
 import type { FurnishingType, ListingType, PropertyType } from '../../../types';
 
-export type PropertyImageDraft = {
+type SavedPhoto = { uri: string; key: string };
+export type ListingEditDraft = {
+  id: string; version: number; note: string; listing_type: ListingType;
+  category: Option; city: Option; locality: Option; project: Option | null;
+  unit: string; furnishing: FurnishingType; phone: string;
+  details: Record<string, string>; flags: Record<string, boolean>;
+  amenities: number[]; photos: SavedPhoto[];
+} & Record<'projectName' | 'developer' | 'configuration' | 'title' | 'price' | 'bedrooms' |
+  'bathrooms' | 'area' | 'deposit' | 'description', string | number | null>;
+
+export type PropertyImageDraft = NewPhoto | SavedPhoto;
+type NewPhoto = {
   uri: string;
   filename: string;
   contentType: 'image/jpeg' | 'image/png' | 'image/webp';
   sizeBytes: number;
 };
 
-export type PropertyListingDraft = Record<string, string | number | boolean | string[] | PropertyImageDraft[] | undefined> & {
+export type PropertyListingDraft = Record<string, string | number | boolean | string[] | number[] | PropertyImageDraft[] | undefined> & {
   title: string;
   listing_type: ListingType;
   property_type: PropertyType;
@@ -25,6 +37,8 @@ export type PropertyListingDraft = Record<string, string | number | boolean | st
 };
 
 interface AddPropertyModalProps {
+  edit?: ListingEditDraft;
+  contactPhone: string;
   visible: boolean;
   onClose: () => void;
   onAddProperty: (property: PropertyListingDraft) => Promise<void> | void;
@@ -33,19 +47,11 @@ interface AddPropertyModalProps {
 type StepKey = 1 | 2 | 3 | 4;
 type ExtraField = { key: string; label: string; numeric?: boolean; multiline?: boolean; placeholder?: string };
 
-const propertyTypeOptions: { type: PropertyType; label: string; icon: typeof Building }[] = [
-  { type: 'Apartment', label: 'Apartment', icon: Building },
-  { type: 'Villa', label: 'Villa', icon: Home },
-  { type: 'Independent House', label: 'Independent House', icon: Home },
-  { type: 'Commercial', label: 'Commercial', icon: Building2 },
-  { type: 'Plot/Land', label: 'Plot/Land', icon: Compass },
-];
-
-// Provider-editable legacy website fields. Approval, SEO, boost, plan and
+// Provider-editable legacy website fields. Approval, SEO, boost, subscription and
 // analytics fields are system-controlled and therefore intentionally absent.
 const detailFields: ExtraField[] = [
   { key: 'balconies', label: 'Balconies', numeric: true },
-  { key: 'project_name', label: 'Project / Society name' },
+  { key: 'unit_size', label: 'Unit size (in selected area unit)', numeric: true },
   { key: 'address', label: 'Complete address' },
   { key: 'sub_type', label: 'Property sub-type' },
   { key: 'floor_number', label: 'Floor number' },
@@ -60,6 +66,9 @@ const detailFields: ExtraField[] = [
   { key: 'completion_date', label: 'Completion date', placeholder: 'YYYY-MM-DD' },
   { key: 'available_from_month', label: 'Available from month' },
   { key: 'price_unit', label: 'Price unit', placeholder: 'Total Price / Per month' },
+  { key: 'plan', label: 'Purchase / rental plan' },
+  { key: 'average_price', label: 'Average price (₹)', numeric: true },
+  { key: 'broker_excuse', label: 'Broker instructions' },
   { key: 'price_per_unit', label: 'Price per unit' },
   { key: 'price_breakup', label: 'Price breakup' },
   { key: 'booking_amount', label: 'Booking amount' },
@@ -92,6 +101,19 @@ const detailFields: ExtraField[] = [
   { key: 'rent_details', label: 'Rent details', multiline: true },
 ];
 
+const groups = [
+  ['Layout and location', 'balconies'],
+  ['Possession and availability', 'property_age'],
+  ['Pricing and charges', 'price_unit'],
+  ['Building and parking', 'unit_number'],
+  ['Rooms and utilities', 'additional_rooms'],
+  ['Nearby places and media', 'landmarks'],
+].map(([title, start], index, all) => ({
+  title,
+  fields: detailFields.slice(detailFields.findIndex(field => field.key === start),
+    index + 1 < all.length ? detailFields.findIndex(field => field.key === all[index + 1][1]) : undefined),
+}));
+
 const booleanFields = [
   ['reserved_parking', 'Reserved parking'], ['visitor_parking', 'Visitor parking'], ['garden', 'Garden'],
   ['swimming', 'Swimming pool'], ['power_backup', 'Power backup'], ['lift', 'Lift'],
@@ -100,37 +122,102 @@ const booleanFields = [
 
 const initialDetails = Object.fromEntries(detailFields.map(({ key }) => [key, ''])) as Record<string, string>;
 
-export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ visible, onClose, onAddProperty }) => {
+export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ edit, contactPhone, visible, onClose, onAddProperty }) => {
   const [currentStep, setCurrentStep] = useState<StepKey>(1);
-  const [propertyType, setPropertyType] = useState<PropertyType>('Apartment');
-  const [listingType, setListingType] = useState<ListingType>('Rent');
-  const [title, setTitle] = useState('');
-  const [city, setCity] = useState('Noida');
-  const [location, setLocation] = useState('');
-  const [price, setPrice] = useState('');
-  const [bedrooms, setBedrooms] = useState('');
-  const [bathrooms, setBathrooms] = useState('');
-  const [area, setArea] = useState('');
-  const [areaUnit, setAreaUnit] = useState('Sq Ft');
-  const [furnishing, setFurnishing] = useState<FurnishingType>('Semi-Furnished');
-  const [deposit, setDeposit] = useState('');
-  const [description, setDescription] = useState('');
-  const [amenities, setAmenities] = useState<string[]>([]);
-  const [flags, setFlags] = useState<Record<string, boolean>>({});
-  const [details, setDetails] = useState<Record<string, string>>(initialDetails);
-  const [images, setImages] = useState<PropertyImageDraft[]>([]);
+  const [masters, setMasters] = useState<Awaited<ReturnType<typeof loadPropertyOptions>>>();
+  const [retry, setRetry] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [category, setCategory] = useState<Option | undefined>(edit?.category ?? undefined);
+  const [city, setCity] = useState<Option | undefined>(edit?.city ?? undefined);
+  const [locality, setLocality] = useState<Option | undefined>(edit?.locality ?? undefined);
+  const [project, setProject] = useState<Option | undefined>(edit?.project ?? undefined);
+  const [projectName, setProjectName] = useState(String(edit?.projectName ?? ''));
+  const [developer, setDeveloper] = useState(String(edit?.developer ?? ''));
+  const [phone, setPhone] = useState(edit?.phone || contactPhone);
+  const [unit, setUnit] = useState<Option>();
+  const [configuration, setConfiguration] = useState(String(edit?.configuration ?? ''));
+  const [expanded, setExpanded] = useState<string>(groups[0].title);
+  useEffect(() => {
+    let cancelled = false;
+    setFailed(false);
+    loadPropertyOptions().then(data => {
+      if (cancelled) return;
+      setMasters(data);
+      setUnit(data.units.find(item => item.name === (edit?.unit || 'Sq.ft.')) ?? data.units[0]);
+    }).catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [retry]);
+  const [listingType, setListingType] = useState<ListingType>(edit?.listing_type ?? 'Rent');
+  const [title, setTitle] = useState(String(edit?.title ?? ''));
+  const [price, setPrice] = useState(String(edit?.price ?? ''));
+  const [bedrooms, setBedrooms] = useState(String(edit?.bedrooms ?? ''));
+  const [bathrooms, setBathrooms] = useState(String(edit?.bathrooms ?? ''));
+  const [area, setArea] = useState(String(edit?.area ?? ''));
+  const [furnishing, setFurnishing] = useState<FurnishingType>(edit?.furnishing || '');
+  const [deposit, setDeposit] = useState(String(edit?.deposit ?? ''));
+  const [description, setDescription] = useState(String(edit?.description ?? ''));
+  const [amenities, setAmenities] = useState<number[]>(edit?.amenities ?? []);
+  const [flags, setFlags] = useState<Record<string, boolean>>(edit?.flags ?? {});
+  const [details, setDetails] = useState<Record<string, string>>({ ...initialDetails, ...edit?.details });
+  const [images, setImages] = useState<PropertyImageDraft[]>(edit?.photos ?? []);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const requiredMissing = useMemo(() => !title.trim() || !city.trim() || !location.trim() || !price.trim() || images.length === 0, [title, city, location, price, images.length]);
+  const residential = category?.type === '1' && !/plot|land|mixed/i.test(category.name);
+  const resetAndClose = () => { if (!isSubmitting) onClose(); };
+  const numberValue = (value: string) => {
+    const cleaned = value.replace(/,/g, '').trim();
+    return /^\d+(?:\.\d+)?$/.test(cleaned) ? Number(cleaned) : NaN;
+  };
+  const invalidDetail = (key: string, message: string) => {
+    setExpanded(groups.find(group => group.fields.some(field => field.key === key))?.title ?? '');
+    return message;
+  };
+  const validate = (step: StepKey): string | undefined => {
+    if (step === 1) {
+      if (!category || !city || !locality) return 'Select a category, city and locality.';
+      if (title.trim().length < 3) return 'Enter a property title of at least 3 characters.';
+      if (!/^\+?\d{10,15}$/.test(phone.trim())) return 'Enter a valid contact phone number.';
+      if (!(numberValue(price) >= 1 && numberValue(price) <= 999999999999)) return 'Enter a valid price in rupees.';
+      if (!unit || !(numberValue(area) > 0 && numberValue(area) <= 9999999999)) return 'Enter the area and select its unit.';
+      if (bedrooms && !/^\d{1,2}(?:\.5)?(?:\s*BHK)?$/i.test(bedrooms.trim())) return 'Enter BHK as a number, such as 2 or 2.5. Use Configuration for other layouts.';
+      if (residential && !bedrooms.trim() && !configuration.trim()) return 'Enter the BHK or configuration for this home.';
+      if (bathrooms && !/^\d{1,2}$/.test(bathrooms)) return 'Bathrooms must be a whole number from 0 to 99.';
+    }
+    if (step === 2) {
+      if (String(numberValue(details.unit_size || area)).length > 10) return invalidDetail('unit_size', 'Unit size must fit in 10 characters.');
+      if (details.average_price && !Number.isFinite(numberValue(details.average_price))) return invalidDetail('average_price', 'Enter a valid average price.');
+      if (deposit && !(numberValue(deposit) >= 0 && Number.isFinite(numberValue(deposit)))) return 'Enter a valid deposit.';
+      for (const key of ['balconies', 'car_parking']) {
+        if (details[key] && !/^\d{1,2}$/.test(details[key])) return invalidDetail(key, 'Balconies and car parks must be whole numbers from 0 to 99.');
+      }
+      for (const key of ['completion_date', 'possession_date']) {
+        const date = details[key].trim();
+        if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0, 10) !== date)) return invalidDetail(key, 'Enter a valid calendar date as YYYY-MM-DD.');
+      }
+      if (details.unit_size && !(numberValue(details.unit_size) > 0 && numberValue(details.unit_size) <= 9999999999)) return invalidDetail('unit_size', 'Enter a valid unit size.');
+      if (details.video_link && !/^https?:\/\/\S+$/i.test(details.video_link.trim())) return invalidDetail('video_link', 'Enter a valid video URL starting with https:// or http://.');
+    }
+    if (step === 3 && !images.length) return 'Select at least one property photo.';
+  };
 
-  const resetAndClose = () => {
-    setCurrentStep(1); setTitle(''); setCity('Noida'); setLocation(''); setPrice(''); setBedrooms(''); setBathrooms('');
-    setArea(''); setAreaUnit('Sq Ft'); setFurnishing('Semi-Furnished'); setDeposit(''); setDescription(''); setAmenities([]);
-    setFlags({}); setDetails(initialDetails); setImages([]); setIsSubmitting(false); onClose();
+  const goTo = (target: StepKey) => {
+    if (isSubmitting) return;
+    for (const step of [1, 2, 3] as const) {
+      if (step >= target) break;
+      const problem = validate(step);
+      if (problem) {
+        setCurrentStep(step);
+        Alert.alert('Check property details', problem);
+        return false;
+      }
+    }
+    setCurrentStep(target);
+    return true;
   };
 
   const updateDetail = (key: string, value: string) => setDetails((current) => ({ ...current, [key]: value }));
-  const toggleAmenity = (amenity: string) => setAmenities((current) => current.includes(amenity) ? current.filter((value) => value !== amenity) : [...current, amenity]);
+  const toggleAmenity = (amenity: number) => setAmenities((current) => current.includes(amenity) ? current.filter((value) => value !== amenity) : [...current, amenity]);
   const toggleFlag = (key: string) => setFlags((current) => ({ ...current, [key]: !current[key] }));
 
   const normalizeImage = (asset: ImagePicker.ImagePickerAsset): PropertyImageDraft | null => {
@@ -138,14 +225,14 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ visible, onC
       Alert.alert('Unsupported image', 'Use a JPEG, PNG or WebP property image.');
       return null;
     }
-    const contentType = asset.mimeType as PropertyImageDraft['contentType'];
+    const contentType = asset.mimeType as NewPhoto['contentType'];
     const sizeBytes = asset.fileSize ?? 0;
     if (!asset.uri || sizeBytes > 10 * 1024 * 1024) {
       Alert.alert('Image too large', 'Each property image must be 10 MB or smaller.');
       return null;
     }
     const extension = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
-    const filename = asset.fileName?.replace(/[^A-Za-z0-9._-]/g, '_') || `property-${Date.now()}.${extension}`;
+    const filename = `property-${Date.now()}.${extension}`;
     return { uri: asset.uri, filename, contentType, sizeBytes: Math.max(1, sizeBytes) };
   };
 
@@ -175,21 +262,26 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ visible, onC
   ]);
 
   const publish = async () => {
-    if (requiredMissing) {
-      Alert.alert('Complete required fields', 'Add title, city, locality, price and at least one real property photo.');
-      return;
-    }
+    if (!goTo(4) || !category || !city || !locality || !unit) return;
     setIsSubmitting(true);
     try {
+      const extra = Object.fromEntries(Object.entries(details).filter(([, value]) => value.trim())
+        .map(([key, value]) => [key, key === 'unit_size' ? numberValue(value) : value.trim()]));
       await onAddProperty({
-        title: title.trim(), listing_type: listingType, property_type: propertyType, city: city.trim(), location: location.trim(),
-        price: Number(price.replace(/[^0-9.]/g, '')), bedrooms, configuration: bedrooms,
-        bathrooms: bathrooms ? Number(bathrooms) : undefined, area: area ? Number(area.replace(/[^0-9.]/g, '')) : undefined,
-        area_unit: areaUnit, furnishing, deposit: deposit ? Number(deposit.replace(/[^0-9.]/g, '')) : undefined,
-        description: description.trim() || undefined, amenities, images, ...details, ...flags,
+        ...extra, ...flags, images, review_version: edit?.version, title: title.trim(), listing_type: listingType,
+        category_id: category.id, property_type: category.name, city_id: city.id, city: city.name,
+        locality_id: locality.id, location: locality.name, contact_phone: phone.trim(),
+        parent_project_id: project?.id, project_name: project?.name || projectName.trim() || undefined,
+        developer: project ? undefined : developer.trim() || undefined,
+        price: numberValue(price), bedrooms: bedrooms.trim() || undefined,
+        configuration: configuration.trim() || bedrooms.trim() || undefined,
+        bathrooms: bathrooms ? Number(bathrooms) : undefined, area: numberValue(area),
+        area_unit: unit.name, furnishing: furnishing || undefined,
+        deposit: deposit ? numberValue(deposit) : undefined,
+        description: description.trim() || undefined, amenity_ids: amenities,
       });
       Alert.alert('Property submitted', 'Your property has been sent for admin approval.');
-      resetAndClose();
+      onClose();
     } catch (error) {
       const validationMessage = error instanceof ApiError
         ? Object.values(error.body?.errors ?? {}).flat()[0]
@@ -201,18 +293,101 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ visible, onC
 
   return <Modal visible={visible} animationType="slide" onRequestClose={resetAndClose}>
     <SafeAreaView className="flex-1 bg-white" edges={['top', 'bottom']}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
-      <View className="px-5 py-3 flex-row items-center border-b border-slate-100"><TouchableOpacity onPress={currentStep === 1 ? resetAndClose : () => setCurrentStep((value) => (value - 1) as StepKey)} className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center"><ArrowLeft size={18} color="#0f172a" /></TouchableOpacity><Text className="flex-1 text-center text-lg font-bold text-slate-900">Add New Property</Text><View className="w-10" /></View>
-      <View className="px-5 py-3 flex-row justify-between border-b border-slate-100">{(['Basic', 'Details', 'Photos', 'Review'] as const).map((label, index) => <TouchableOpacity key={label} onPress={() => setCurrentStep((index + 1) as StepKey)} className="items-center"><View className={`w-6 h-6 rounded-full items-center justify-center ${currentStep === index + 1 ? 'bg-slate-950' : 'bg-slate-200'}`}><Text className={`text-xs font-bold ${currentStep === index + 1 ? 'text-white' : 'text-slate-600'}`}>{index + 1}</Text></View><Text className={`text-[10px] mt-1 ${currentStep === index + 1 ? 'font-bold text-slate-950' : 'text-slate-400'}`}>{label}</Text></TouchableOpacity>)}</View>
-      <ScrollView className="flex-1 px-5 pt-4" contentContainerStyle={{ paddingBottom: 112 }} keyboardShouldPersistTaps="handled">
-        {currentStep === 1 && <><Text className="text-sm font-bold text-slate-900 mb-2">Property type</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} className="mb-5">{propertyTypeOptions.map(({ type, label, icon: Icon }) => <TouchableOpacity key={type} onPress={() => setPropertyType(type)} className={`w-24 h-20 rounded-2xl border items-center justify-center px-2 ${propertyType === type ? 'bg-slate-950 border-slate-950' : 'bg-white border-slate-200'}`}><Icon size={20} color={propertyType === type ? '#fff' : '#475569'} /><Text className={`text-[10px] text-center mt-1 ${propertyType === type ? 'text-white font-bold' : 'text-slate-700'}`}>{label}</Text></TouchableOpacity>)}</ScrollView><View className="flex-row bg-slate-100 p-1 rounded-xl mb-5"><TouchableOpacity onPress={() => setListingType('Rent')} className={`flex-1 py-3 rounded-lg items-center ${listingType === 'Rent' ? 'bg-slate-950' : ''}`}><Text className={listingType === 'Rent' ? 'text-white font-bold' : 'text-slate-600 font-bold'}>For rent</Text></TouchableOpacity><TouchableOpacity onPress={() => setListingType('Sale')} className={`flex-1 py-3 rounded-lg items-center ${listingType === 'Sale' ? 'bg-slate-950' : ''}`}><Text className={listingType === 'Sale' ? 'text-white font-bold' : 'text-slate-600 font-bold'}>For sale</Text></TouchableOpacity></View><Field label="Property title *" value={title} onChangeText={setTitle} placeholder="e.g. Luxury 3 BHK Apartment" /><Field label="City *" value={city} onChangeText={setCity} placeholder="e.g. Noida" /><Field label="Locality / location *" value={location} onChangeText={setLocation} placeholder="e.g. Sector 62" /><Field label="Price *" value={price} onChangeText={setPrice} numeric placeholder="e.g. 32000" /><Field label="Configuration / bedrooms" value={bedrooms} onChangeText={setBedrooms} placeholder="e.g. 3 BHK" /><View className="flex-row gap-3"><View className="flex-1"><Field label="Bathrooms" value={bathrooms} onChangeText={setBathrooms} numeric /></View><View className="flex-1"><Field label="Area" value={area} onChangeText={setArea} numeric /></View></View><Field label="Area unit" value={areaUnit} onChangeText={setAreaUnit} placeholder="Sq Ft" /><Field label="Full description" value={description} onChangeText={setDescription} multiline placeholder="Describe the property, its location and highlights" /></>}
-        {currentStep === 2 && <><Text className="text-base font-bold text-slate-900 mb-1">Website property details</Text><Text className="text-xs text-slate-500 mb-4">Complete every applicable field. Empty optional fields are not saved.</Text><Text className="text-xs font-semibold text-slate-700 mb-2">Furnishing</Text><View className="flex-row gap-2 mb-4">{(['Fully Furnished', 'Semi-Furnished', 'Unfurnished'] as FurnishingType[]).map((value) => <TouchableOpacity key={value} onPress={() => setFurnishing(value)} className={`flex-1 p-2 rounded-xl border items-center ${furnishing === value ? 'bg-slate-950 border-slate-950' : 'border-slate-200'}`}><Text className={`text-[10px] ${furnishing === value ? 'text-white font-bold' : 'text-slate-700'}`}>{value}</Text></TouchableOpacity>)}</View><Field label="Security deposit" value={deposit} onChangeText={setDeposit} numeric />{detailFields.map((field) => <Field key={field.key} label={field.label} value={details[field.key]} onChangeText={(value) => updateDetail(field.key, value)} numeric={field.numeric} multiline={field.multiline} placeholder={field.placeholder} />)}<Text className="text-xs font-semibold text-slate-700 mb-2">Parking, amenities and facilities</Text><View className="flex-row flex-wrap gap-2 mb-4">{booleanFields.map(([key, label]) => <Choice key={key} label={label} selected={!!flags[key]} onPress={() => toggleFlag(key)} />)}</View><Text className="text-xs font-semibold text-slate-700 mb-2">Legacy amenities</Text><View className="flex-row flex-wrap gap-2">{allAmenitiesList.map((amenity) => <Choice key={amenity} label={amenity} selected={amenities.includes(amenity)} onPress={() => toggleAmenity(amenity)} />)}</View></>}
-        {currentStep === 3 && <><Text className="text-base font-bold text-slate-900 mb-1">Real property photos</Text><Text className="text-xs text-slate-500 mb-4">Select up to seven JPEG, PNG or WebP images. The first photo is the cover. Each image must be 10 MB or smaller.</Text><View className="flex-row flex-wrap gap-3">{images.map((image, index) => <View key={`${image.uri}-${index}`} className="w-[30%] aspect-square rounded-xl overflow-hidden border border-slate-200"><Image source={{ uri: image.uri }} className="w-full h-full" /><TouchableOpacity onPress={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))} className="absolute top-1 right-1 bg-white rounded-full p-1"><Trash2 size={14} color="#dc2626" /></TouchableOpacity>{index === 0 && <View className="absolute bottom-0 left-0 right-0 bg-black/60 py-1"><Text className="text-[9px] font-bold text-white text-center">COVER</Text></View>}</View>)}</View>{images.length < 7 && <TouchableOpacity onPress={chooseImage} className="mt-4 h-32 rounded-2xl border-2 border-dashed border-emerald-400 bg-emerald-50 items-center justify-center"><ImagePlus size={25} color="#059669" /><Text className="mt-2 text-sm font-bold text-emerald-800">Add real property photos</Text></TouchableOpacity>}</>}
-        {currentStep === 4 && <><Text className="text-base font-bold text-slate-900 mb-3">Review property listing</Text>{images[0] && <Image source={{ uri: images[0].uri }} className="w-full h-48 rounded-2xl mb-3" resizeMode="cover" />}<View className="rounded-2xl bg-slate-50 border border-slate-200 p-4"><Text className="text-lg font-bold text-slate-950">{title || 'Property title required'}</Text><Text className="text-sm text-slate-500 mt-1">{location || 'Locality'}, {city || 'City'}</Text><Text className="text-base font-black text-emerald-600 mt-3">₹{price || '0'} · {listingType}</Text><Text className="text-xs text-slate-600 mt-2">{propertyType} · {bedrooms || 'Configuration not specified'} · {area || 'Area not specified'} {areaUnit}</Text><Text className="text-xs text-slate-500 mt-3">{images.length} real photo(s) will be uploaded securely to InvestorMart storage before the property is submitted.</Text></View></>}
+      <View className="px-5 py-3 flex-row items-center border-b border-slate-100"><TouchableOpacity disabled={isSubmitting} onPress={currentStep === 1 ? resetAndClose : () => setCurrentStep((value) => (value - 1) as StepKey)} className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center"><ArrowLeft size={18} color="#0f172a" /></TouchableOpacity><Text className="flex-1 text-center text-lg font-bold text-slate-900">{edit ? 'Edit Property' : 'Add New Property'}</Text><View className="w-10" /></View>
+      <View className="px-5 py-3 flex-row justify-between border-b border-slate-100">{(['Basic', 'Details', 'Photos', 'Review'] as const).map((label, index) => <TouchableOpacity key={label} onPress={() => goTo((index + 1) as StepKey)} className="items-center"><View className={`w-6 h-6 rounded-full items-center justify-center ${currentStep === index + 1 ? 'bg-slate-950' : 'bg-slate-200'}`}><Text className={`text-xs font-bold ${currentStep === index + 1 ? 'text-white' : 'text-slate-600'}`}>{index + 1}</Text></View><Text className={`text-[10px] mt-1 ${currentStep === index + 1 ? 'font-bold text-slate-950' : 'text-slate-400'}`}>{label}</Text></TouchableOpacity>)}</View>
+      <ScrollView key={currentStep} className="flex-1 px-5 pt-4" contentContainerStyle={{ paddingBottom: 112 }} keyboardShouldPersistTaps="handled">
+        {currentStep === 1 && <>
+          {edit && <Text className="bg-amber-50 p-4 rounded-xl mb-4 text-amber-900">Requested edits — {edit.note}</Text>}
+          <Text className="text-xs text-slate-500 mb-4">Fields marked * are required.</Text>
+          {!masters && <TouchableOpacity disabled={!failed} onPress={() => setRetry(n => n + 1)} className="mb-4 p-4 bg-slate-100 rounded-xl">
+            <Text>{failed ? 'Could not load property options. Tap to retry.' : 'Loading property options…'}</Text>
+          </TouchableOpacity>}
+          <Text className="text-xs font-semibold text-slate-700 mb-2">Listing type *</Text>
+          <View className="flex-row gap-3 mb-4">
+            {(['Rent', 'Sale'] as const).map(type => <Choice key={type} label={type} selected={type === listingType} onPress={() => setListingType(type)} />)}
+          </View>
+          <PropertyPicker label="Property type *" options={masters?.categories} selected={category} onSelect={setCategory} />
+          <Field label="Property title *" value={title} onChangeText={setTitle} maxLength={100} />
+          <PropertyPicker label="City *" options={masters?.cities} selected={city} onSelect={value => {
+            if (value?.id === city?.id) return;
+            setCity(value); setLocality(undefined); setProject(undefined); setProjectName(''); setDeveloper('');
+          }} />
+          <PropertyPicker label="Locality *" source="localities" cityId={city?.id} selected={locality} onSelect={setLocality} />
+          <PropertyPicker label="Project / Society" source="projects" cityId={city?.id} selected={project} onSelect={setProject} />
+          {!project && <>
+            <Field label="Unlisted project or society" value={projectName} onChangeText={setProjectName} />
+            <Field label="Project developer" value={developer} onChangeText={setDeveloper} maxLength={100} />
+          </>}
+          <Field label="Listing contact number *" value={phone} onChangeText={setPhone} maxLength={20} />
+          <Field label={listingType === 'Sale' ? 'Sale price (₹) *' : 'Monthly rent (₹) *'} value={price} onChangeText={setPrice} numeric />
+          <View className="flex-row gap-3">
+            <View className="flex-1"><Field label="Area *" value={area} onChangeText={setArea} numeric /></View>
+            <View className="flex-1"><PropertyPicker label="Area unit *" options={masters?.units} selected={unit} onSelect={setUnit} /></View>
+          </View>
+          <Field label={residential ? 'BHK or configuration *' : 'BHK'} value={bedrooms} onChangeText={setBedrooms} placeholder="e.g. 2.5" maxLength={10} />
+          <Field label="Configuration" value={configuration} onChangeText={setConfiguration} placeholder="e.g. 2 BHK + study" maxLength={30} />
+          <Field label="Bathrooms" value={bathrooms} onChangeText={setBathrooms} numeric />
+          <Field label="Full description" value={description} onChangeText={setDescription} multiline />
+        </>}
+        {currentStep === 2 && <>
+          <Text className="text-base font-bold text-slate-900 mb-3">Property details</Text>
+          <Text className="text-xs font-semibold text-slate-700 mb-2">Furnishing</Text>
+          <View className="flex-row flex-wrap gap-2 mb-4">
+            {['Fully Furnished', 'Semi-Furnished', 'Unfurnished'].map(value =>
+              <Choice key={value} label={value} selected={furnishing === value} onPress={() => setFurnishing(value === furnishing ? '' : value)} />)}
+          </View>
+          <Field label="Security deposit (₹)" value={deposit} onChangeText={setDeposit} numeric />
+          {groups.map(({ title: group, fields }) => (
+            <View className="mb-3" key={group}>
+              <TouchableOpacity className="flex-row items-center justify-between rounded-xl p-4 bg-slate-100 mb-2"
+                onPress={() => setExpanded(expanded === group ? '' : group)}>
+                <Text className="font-semibold text-slate-900">{group} ({fields.filter(field => details[field.key]).length})</Text>
+                <Text>{expanded === group ? '−' : '+'}</Text>
+              </TouchableOpacity>
+              {expanded === group && fields.map(field => <Field key={field.key} label={field.label} numeric={field.numeric} multiline={field.multiline} placeholder={field.placeholder} value={details[field.key]}
+                maxLength={['property_age', 'maintenance', 'price_unit', 'sub_type', 'facing', 'plan'].includes(field.key) ? 100 : undefined}
+                onChangeText={value => updateDetail(field.key, value)} />)}
+            </View>
+          ))}
+          <Text className="text-sm font-bold text-slate-900 mb-2">Facilities</Text>
+          <View className="flex-row flex-wrap gap-2 mb-4">
+            {booleanFields.map(([key, label]) => <Choice key={key} label={label} selected={!!flags[key]} onPress={() => toggleFlag(key)} />)}
+          </View>
+          <Text className="text-sm font-bold text-slate-900 mb-2">Amenities</Text>
+          <View className="flex-row flex-wrap gap-2">
+            {masters?.amenities.map(item => <Choice key={item.id} label={item.name} selected={amenities.includes(item.id)} onPress={() => toggleAmenity(item.id)} />)}
+          </View>
+        </>}
+        {currentStep === 3 && <><Text className="text-base font-bold text-slate-900 mb-1">Real property photos</Text><Text className="text-xs text-slate-500 mb-4">Select up to seven JPEG, PNG or WebP images. The first photo is the cover. Each image must be 10 MB or smaller.</Text><View className="flex-row flex-wrap gap-3">{images.map((image, index) => <View key={`${image.uri}-${index}`} className="w-[30%] aspect-square rounded-xl overflow-hidden border border-slate-200"><PropertyPhoto source={{ uri: image.uri }} className="w-full h-full" /><TouchableOpacity onPress={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))} className="absolute top-1 right-1 bg-white rounded-full p-1"><Trash2 size={14} color="#dc2626" /></TouchableOpacity>{index === 0 && <View className="absolute bottom-0 left-0 right-0 bg-black/60 py-1"><Text className="text-[9px] font-bold text-white text-center">COVER</Text></View>}</View>)}</View>{images.length < 7 && <TouchableOpacity onPress={chooseImage} className="mt-4 h-32 rounded-2xl border-2 border-dashed border-emerald-400 bg-emerald-50 items-center justify-center"><ImagePlus size={25} color="#059669" /><Text className="mt-2 text-sm font-bold text-emerald-800">Add real property photos</Text></TouchableOpacity>}</>}
+        {currentStep === 4 && <>
+          <Text className="text-base font-bold text-slate-900 mb-3">Review property listing</Text>
+          {images[0] && <PropertyPhoto source={{ uri: images[0].uri }} className="w-full h-48 rounded-2xl mb-3" resizeMode="cover" />}
+          <View className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+            <Text className="text-lg font-bold text-slate-950">{title}</Text>
+            <Text className="text-sm text-slate-500 mt-1">{locality?.name}, {city?.name}</Text>
+            <Text className="text-base font-black text-emerald-600 mt-3">₹{numberValue(price).toLocaleString('en-IN')} · {listingType}</Text>
+            <Text className="text-xs text-slate-600 mt-2">{category?.name} · {area} {unit?.name}</Text>
+            <Text className="text-xs text-slate-500 mt-3">{images.length} photos · Pending approval after submission</Text>
+          </View>
+          {[
+            ['Project', project?.name || projectName], ['Developer', project ? '' : developer],
+            ['Contact', phone], ['BHK', bedrooms], ['Configuration', configuration], ['Bathrooms', bathrooms],
+            ['Furnishing', furnishing], ['Security deposit', deposit], ['Description', description],
+            ...detailFields.map(field => [field.label, details[field.key]]),
+            ['Facilities', booleanFields.filter(([key]) => flags[key]).map(([, label]) => label).join(', ')],
+            ['Amenities', masters?.amenities.filter(item => amenities.includes(item.id)).map(item => item.name).join(', ')],
+          ].map(([label, value]) => value ? (
+            <View key={label} className="py-3 border-b border-slate-100">
+              <Text className="text-xs text-slate-500">{label}</Text>
+              <Text className="text-sm text-slate-900 mt-1">{value}</Text>
+            </View>
+          ) : null)}
+        </>}
       </ScrollView>
-      <View className="absolute bottom-0 left-0 right-0 bg-white border-t border-slate-100 p-5">{currentStep < 4 ? <TouchableOpacity onPress={() => setCurrentStep((value) => (value + 1) as StepKey)} className="bg-slate-950 py-4 rounded-full flex-row items-center justify-center"><Text className="text-white font-bold">Next</Text><ArrowRight size={17} color="#fff" className="ml-2" /></TouchableOpacity> : <TouchableOpacity disabled={isSubmitting} onPress={publish} className={`py-4 rounded-full flex-row items-center justify-center ${isSubmitting ? 'bg-slate-400' : 'bg-emerald-600'}`}><CheckCircle2 size={17} color="#fff" /><Text className="ml-2 text-white font-bold">{isSubmitting ? 'Uploading photos…' : 'Submit for approval'}</Text></TouchableOpacity>}</View>
+      <View className="absolute bottom-0 left-0 right-0 bg-white border-t border-slate-100 p-5">{currentStep < 4 ? <TouchableOpacity onPress={() => goTo((currentStep + 1) as StepKey)} className="bg-slate-950 py-4 rounded-full flex-row items-center justify-center"><Text className="text-white font-bold">Next</Text><ArrowRight size={17} color="#fff" className="ml-2" /></TouchableOpacity> : <TouchableOpacity disabled={isSubmitting} onPress={publish} className={`py-4 rounded-full flex-row items-center justify-center ${isSubmitting ? 'bg-slate-400' : 'bg-emerald-600'}`}><CheckCircle2 size={17} color="#fff" /><Text className="ml-2 text-white font-bold">{isSubmitting ? 'Uploading photos…' : edit ? 'Resubmit for approval' : 'Submit for approval'}</Text></TouchableOpacity>}</View>
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 };
 
-const Field = ({ label, value, onChangeText, numeric, multiline, placeholder }: { label: string; value: string; onChangeText: (value: string) => void; numeric?: boolean; multiline?: boolean; placeholder?: string }) => <View className="mb-3"><Text className="text-xs font-semibold text-slate-700 mb-1">{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#94a3b8" keyboardType={numeric ? 'numeric' : 'default'} multiline={multiline} className={`border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-sm text-slate-900 ${multiline ? 'min-h-24' : ''}`} /></View>;
+const Field = ({ label, value, onChangeText, numeric, multiline, placeholder, maxLength }: { maxLength?: number; label: string; value: string; onChangeText: (value: string) => void; numeric?: boolean; multiline?: boolean; placeholder?: string }) => <View className="mb-3"><Text className="text-xs font-semibold text-slate-700 mb-1">{label}</Text><TextInput accessibilityLabel={label} maxLength={maxLength ?? (multiline ? 10000 : 255)} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#94a3b8" keyboardType={numeric ? 'decimal-pad' : 'default'} multiline={multiline} className={`border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-sm text-slate-900 ${multiline ? 'min-h-24' : ''}`} /></View>;
 const Choice = ({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) => <TouchableOpacity onPress={onPress} className={`px-3 py-2 rounded-xl border flex-row items-center ${selected ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>{selected && <Check size={12} color="#059669" />}<Text className={`text-xs ml-1 ${selected ? 'font-bold text-emerald-800' : 'text-slate-700'}`}>{label}</Text></TouchableOpacity>;

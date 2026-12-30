@@ -1,10 +1,12 @@
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
+import { ReviewFeedback } from './ReviewFeedback';
 import React, { useState } from 'react';
 import {
   View,
   Text,
+  RefreshControl,
   ScrollView,
   TouchableOpacity,
-  Image,
   Alert,
 } from 'react-native';
 import {
@@ -21,6 +23,8 @@ import type { ProviderListingStatusAction } from '../../../core/api/investormart
 
 interface BuilderPropertiesScreenProps {
   properties: Property[];
+  onRefresh: () => Promise<void>;
+  onEditProperty: (property: Property) => void;
   onOpenAddModal: () => void;
   onSelectProperty: (property: Property) => void;
   onDeleteProperty: (id: string) => void;
@@ -28,11 +32,11 @@ interface BuilderPropertiesScreenProps {
   onBack: () => void;
 }
 
-type FilterTab = 'all' | 'active' | 'pending' | 'paused' | 'archived';
+type FilterTab = 'changes_requested' | 'rejected' | 'all' | 'active' | 'pending' | 'paused' | 'archived';
 
 export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = ({
   properties,
-  onOpenAddModal,
+  onEditProperty, onRefresh, onOpenAddModal,
   onSelectProperty,
   onDeleteProperty,
   onChangeStatus,
@@ -40,20 +44,13 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
 }) => {
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
 
-  // Filter properties based on selected tab
-  const filteredProperties = properties.filter((prop) => {
-    if (activeTab === 'all') return true;
-    if (activeTab === 'active') return prop.status === 'ACTIVE';
-    if (activeTab === 'pending') return prop.status === 'PENDING' || prop.status === 'REJECTED';
-    if (activeTab === 'paused') return prop.status === 'PAUSED';
-    if (activeTab === 'archived') return prop.status === 'ARCHIVED';
-    return true;
-  });
-
-  const activeCount = properties.filter((p) => p.status === 'ACTIVE').length;
-  const pendingCount = properties.filter((p) => p.status === 'PENDING' || p.status === 'REJECTED').length;
-  const pausedCount = properties.filter((p) => p.status === 'PAUSED').length;
-  const archivedCount = properties.filter((p) => p.status === 'ARCHIVED').length;
+  const [refreshing, setRefreshing] = useState(false);
+  const tabs: Record<FilterTab, string> = {
+    all: 'All', pending: 'Pending', changes_requested: 'Edits requested',
+    rejected: 'Rejected', active: 'Active', paused: 'Paused', archived: 'Archived',
+  };
+  const matching = (tab: FilterTab) => properties.filter(prop => tab === 'all' || prop.status.toLowerCase() === tab);
+  const filteredProperties = matching(activeTab);
 
   const statusAction = (property: Property): { label: string; action: ProviderListingStatusAction; confirmation: string } | null => {
     if (property.status === 'ACTIVE') {
@@ -112,7 +109,7 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
       );
     }
     const labels: Partial<Record<PropertyStatus, string>> = {
-      PENDING: 'Pending approval', REJECTED: 'Rejected', PAUSED: 'Paused', ARCHIVED: 'Archived', PLAN_HOLD: 'Plan hold',
+      CHANGES_REQUESTED: 'Edits requested', PENDING: 'Pending approval', REJECTED: 'Rejected', PAUSED: 'Paused', ARCHIVED: 'Archived', PLAN_HOLD: 'Plan hold',
     };
     return (
       <View className="bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
@@ -156,78 +153,24 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
 
       {/* Filter Tabs */}
       <View className="bg-white px-5 py-3 border-b border-slate-100">
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8 }}
-        >
-          <TouchableOpacity
-            onPress={() => setActiveTab('all')}
-            className={`px-4 py-2 rounded-full border ${
-              activeTab === 'all'
-                ? 'bg-slate-950 border-slate-950'
-                : 'bg-white border-slate-200'
-            }`}
-          >
-            <Text
-              className={`text-xs font-bold ${
-                activeTab === 'all' ? 'text-white' : 'text-slate-600'
-              }`}
-            >
-              All ({properties.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab('active')}
-            className={`px-4 py-2 rounded-full border ${
-              activeTab === 'active'
-                ? 'bg-slate-950 border-slate-950'
-                : 'bg-white border-slate-200'
-            }`}
-          >
-            <Text
-              className={`text-xs font-bold ${
-                activeTab === 'active' ? 'text-white' : 'text-slate-600'
-              }`}
-            >
-              Active ({activeCount})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab('pending')}
-            className={`px-4 py-2 rounded-full border ${
-              activeTab === 'pending'
-                ? 'bg-slate-950 border-slate-950'
-                : 'bg-white border-slate-200'
-            }`}
-          >
-            <Text
-              className={`text-xs font-bold ${
-                activeTab === 'pending' ? 'text-white' : 'text-slate-600'
-              }`}
-            >
-              Pending ({pendingCount})
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setActiveTab('paused')}
-            className={`px-4 py-2 rounded-full border ${activeTab === 'paused' ? 'bg-slate-950 border-slate-950' : 'bg-white border-slate-200'}`}
-          >
-            <Text className={`text-xs font-bold ${activeTab === 'paused' ? 'text-white' : 'text-slate-600'}`}>Paused ({pausedCount})</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setActiveTab('archived')}
-            className={`px-4 py-2 rounded-full border ${activeTab === 'archived' ? 'bg-slate-950 border-slate-950' : 'bg-white border-slate-200'}`}
-          >
-            <Text className={`text-xs font-bold ${activeTab === 'archived' ? 'text-white' : 'text-slate-600'}`}>Archived ({archivedCount})</Text>
-          </TouchableOpacity>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {(Object.keys(tabs) as FilterTab[]).map(tab => (
+            <TouchableOpacity key={tab} onPress={() => setActiveTab(tab)}
+              className={`rounded-full px-4 py-2 ${activeTab === tab ? 'bg-slate-950' : 'bg-slate-100'}`}>
+              <Text className={`text-xs font-bold ${activeTab === tab ? 'text-white' : 'text-slate-600'}`}>
+                {tabs[tab]} ({matching(tab).length})
+              </Text>
+            </TouchableOpacity>
+          ))}
         </ScrollView>
       </View>
 
       {/* Properties List */}
       <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {
+          setRefreshing(true);
+          onRefresh().catch(() => Alert.alert('Could not refresh properties')).finally(() => setRefreshing(false));
+        }} />}
         className="flex-1 px-4 pt-4"
         contentContainerStyle={{ paddingBottom: 28 }}
         showsVerticalScrollIndicator={false}
@@ -258,7 +201,7 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
             >
               {/* Left Image Thumbnail */}
               <View className="w-24 h-24 rounded-xl overflow-hidden bg-slate-100 mr-3 relative">
-                <Image
+                <PropertyPhoto
                   source={{ uri: prop.imageUrl }}
                   className="w-full h-full"
                   resizeMode="cover"
@@ -302,6 +245,7 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
                   </Text>
                 </View>
 
+                <ReviewFeedback property={prop} onEdit={onEditProperty} />
                 {/* Metrics: Views, Likes, Inquiries */}
                 <View className="flex-row items-center gap-4 mt-1.5 pt-1.5 border-t border-slate-50">
                   <View className="flex-row items-center gap-1">

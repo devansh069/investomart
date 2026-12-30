@@ -2,52 +2,51 @@
 
 namespace App\Http\Controllers\Api\V1\Provider;
 
-use App\Contracts\Storage\MediaStorage;
 use App\Http\Controllers\Api\V1\ApiController;
-use App\Models\Account;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Throwable;
 
 class LegacyPropertyMediaController extends ApiController
 {
-    /**
-     * Creates a short-lived, provider-scoped S3 upload URL before a legacy
-     * property exists. The app uploads the bytes directly to S3 and submits
-     * the returned object keys with the property form.
-     */
-    public function uploadUrl(Request $request, MediaStorage $storage): JsonResponse
+    public function upload(Request $request): JsonResponse
     {
-        /** @var Account $provider */
-        $provider = $request->user();
-        abort_if($provider->legacy_user_id === null, 422, 'Your provider account is not linked to a legacy user.');
+        $owner = $request->user()->legacy_user_id;
+        abort_if($owner === null, 422, 'Your provider account is not linked to a legacy user.');
+        $file = $request->validate([
+            'image' => ['required', 'file', 'image', 'dimensions:min_width=1,min_height=1', 'mimetypes:image/jpeg,image/png,image/webp', 'max:10240'],
+        ])['image'];
 
-        $validated = $request->validate([
-            'filename' => ['required', 'string', 'max:160'],
-            'content_type' => ['required', 'in:image/jpeg,image/png,image/webp'],
-            'size_bytes' => ['required', 'integer', 'min:1', 'max:10485760'],
-        ]);
-
-        $extension = strtolower(pathinfo($validated['filename'], PATHINFO_EXTENSION));
-        $allowedExtensions = [
-            'image/jpeg' => ['jpg', 'jpeg'],
-            'image/png' => ['png'],
-            'image/webp' => ['webp'],
-        ];
-        if (! in_array($extension, $allowedExtensions[$validated['content_type']], true)) {
-            return $this->failure('The filename extension does not match the image type.', 'INVALID_MEDIA_TYPE', 422);
-        }
-
+        $extension = match ($file->getMimeType()) {
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+        };
+        $filename = $owner.'-'.Str::uuid().'.'.$extension;
+        $folder = config('investormart.legacy_property_media_prefix');
+        $uploaded = $backedUp = false;
         try {
-            $prefix = config('investormart.mobile_property_upload_prefix');
-            $objectKey = $prefix.'/'.$provider->legacy_user_id.'/'.Str::uuid().'.'.$extension;
-            $upload = $storage->createUploadUrl($objectKey, $validated['content_type']);
-        } catch (\Throwable $exception) {
-            report($exception);
-
-            return $this->failure('Media storage is not available right now.', 'MEDIA_STORAGE_UNAVAILABLE', 503);
+            $uploaded = (bool) Storage::disk('s3')->putFileAs($folder, $file, $filename, [
+                'visibility' => 'public', 'ContentType' => $file->getMimeType(),
+            ]);
+        } catch (Throwable $error) {
+            report($error);
         }
 
-        return $this->success(['upload' => $upload]);
+        // Preserve a local copy even if S3 rejected the upload.
+        try {
+            $backedUp = (bool) Storage::disk('property_backup')->putFileAs($folder, $file, $filename);
+        } catch (Throwable $error) {
+            report($error);
+        }
+
+        if (! $uploaded || ! $backedUp) {
+            $message = $uploaded ? 'Could not save the local photo backup.' : 'Could not upload the photo to S3.';
+            return $this->failure($message, 'MEDIA_STORAGE_UNAVAILABLE', 503);
+        }
+
+        return $this->success(['filename' => $filename], 'Photo uploaded.', 201);
     }
 }

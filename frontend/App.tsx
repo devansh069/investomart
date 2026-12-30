@@ -1,10 +1,13 @@
 import './global.css';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, AppState, Text, TouchableOpacity, View } from 'react-native';
+import { LockKeyhole } from 'lucide-react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BrandLogo } from './src/shared/components/BrandLogo';
 
+import { onUnauthorized } from './src/core/api/client';
+import { readGuestFavorites, saveGuestFavorites } from './src/core/auth/guestFavorites';
 import { User, Property, Inquiry, FilterState } from './src/types';
 import {
   clearSession,
@@ -14,11 +17,14 @@ import {
   saveSession,
   StoredSession,
 } from './src/core/auth/session';
-import { detectCurrentCity } from './src/core/location/currentCity';
+import { detectCurrentCity, syncLocationPermission } from './src/core/location/currentCity';
 import {
-  createProviderListing,
+  submitProviderListing,
+  fetchListingDraft,
   fetchCities,
   fetchFavorites,
+  fetchInquiryCount,
+  requestPhoneChangeOtp,
   fetchListings,
   fetchProviderDashboard,
   fetchProviderInquiries,
@@ -30,15 +36,15 @@ import {
   updateMyProfile,
   updateProviderListingStatus,
   type ProviderListingStatusAction,
+  type ProfileUpdate,
   uploadLegacyPropertyImage,
 } from './src/core/api/investormart';
 
 import { BottomNav, CustomerTabKey, BuilderTabKey } from './src/shared/components/BottomNav';
 import { CustomerHome } from './src/features/discovery/components/CustomerHome';
 import { PropertyDetailModal } from './src/features/discovery/components/PropertyDetailModal';
-import { RentBookingModal } from './src/features/booking/components/RentBookingModal';
 import { FilterModal } from './src/features/discovery/components/FilterModal';
-import { AddPropertyModal, type PropertyListingDraft } from './src/features/broker/components/AddPropertyModal';
+import { AddPropertyModal, type PropertyListingDraft, type ListingEditDraft } from './src/features/broker/components/AddPropertyModal';
 import { BuilderDashboard } from './src/features/broker/components/BuilderDashboard';
 import { BuilderPropertiesScreen } from './src/features/broker/components/BuilderPropertiesScreen';
 import { InquiriesScreen } from './src/features/broker/components/InquiriesScreen';
@@ -50,21 +56,7 @@ import { OtpLoginScreen, type SignupDetails } from './src/features/auth/componen
 import { RoleSelectionScreen } from './src/features/auth/components/RoleSelectionScreen';
 import { AdminPanelScreen } from './src/features/admin/components/AdminPanelScreen';
 
-const defaultFilters: FilterState = {
-  searchQuery: '',
-  city: 'All Cities',
-  propertyType: 'All',
-  bhk: null,
-  bathrooms: null,
-  // No hidden budget or area limit on first load. The catalogue contains
-  // sale and large-area properties in addition to ordinary rentals.
-  minRent: null,
-  maxRent: null,
-  minArea: null,
-  maxArea: null,
-  furnishing: 'All',
-  selectedAmenities: [],
-};
+import { defaultFilters } from './src/features/discovery/filters';
 
 const guestUser: User = { id: 'guest', name: 'Guest', email: '', phone: '', role: 'customer' };
 
@@ -75,6 +67,15 @@ export default function App() {
 
   // App state
   const [session, setSession] = useState<StoredSession | null>(null);
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    syncLocationPermission();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncLocationPermission();
+    });
+    return () => subscription.remove();
+  }, [session?.accessToken]);
+
   const [currentUser, setCurrentUser] = useState<User>(guestUser);
   const [properties, setProperties] = useState<Property[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
@@ -86,15 +87,29 @@ export default function App() {
 
   // Modals state
   const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<ListingEditDraft>();
   const [addPropertyModalVisible, setAddPropertyModalVisible] = useState(false);
   const [detailProperty, setDetailProperty] = useState<Property | null>(null);
-  const [bookingProperty, setBookingProperty] = useState<Property | null>(null);
 
+  const [favoriteSearch, setFavoriteSearch] = useState('');
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [cities, setCities] = useState<string[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [adminPanelVisible, setAdminPanelVisible] = useState(false);
   const [builderActiveChatInquiry, setBuilderActiveChatInquiry] = useState<Inquiry | null>(null);
+  const pendingFavorites = useRef(new Set<string>());
+  const activeToken = useRef<string | null>(null);
+  const guestLogin = useRef(false);
+  const [customerEnquiries, setCustomerEnquiries] = useState<number | null>(null);
+  useEffect(() => {
+    if (!session || currentUser.role !== 'customer' || activeCustomerTab !== 'profile') return;
+    let cancelled = false;
+    void fetchInquiryCount(session.accessToken).then(count => {
+      if (!cancelled) setCustomerEnquiries(count);
+    }).catch(() => { /* Keep the last known count when offline. */ });
+    return () => { cancelled = true; };
+  }, [activeCustomerTab, currentUser.role, session?.accessToken, inquiries.length]);
+
   const hasRequestedInitialLocation = useRef(false);
 
   useEffect(() => {
@@ -113,9 +128,10 @@ export default function App() {
         preferred_city: city,
         location_prompted: prompted,
       });
+      if (activeToken.current !== session.accessToken) return;
       const updatedSession = { ...session, account };
       await saveSession(updatedSession);
-      setSession(updatedSession);
+      if (activeToken.current === updatedSession.accessToken) setSession(updatedSession);
     } catch {
       // Local preference is already saved; DB will sync on next update.
     }
@@ -170,23 +186,90 @@ export default function App() {
 
   const loadPublicListings = useCallback(async () => {
     try {
-      setProperties(await fetchListings());
+      const catalogue = await fetchListings();
+      if (!activeToken.current) setProperties(catalogue);
     } catch {
       Alert.alert('Unable to load properties', 'Please check your internet connection and try again.');
     }
   }, []);
 
+  const resetAccount = useCallback(() => {
+    activeToken.current = null;
+    pendingFavorites.current = new Set();
+    hasRequestedInitialLocation.current = false;
+    setSession(null);
+    setCurrentUser(guestUser);
+    setCustomerEnquiries(null);
+    guestLogin.current = false;
+    setFavoriteSearch('');
+    setFavoriteIds([]);
+    setInquiries([]);
+    setProperties([]);
+    setFilters(defaultFilters);
+    setDetailProperty(null);
+    setBuilderActiveChatInquiry(null);
+    setAdminPanelVisible(false);
+    setFilterModalVisible(false);
+    setEditingDraft(undefined);
+    setAddPropertyModalVisible(false);
+    setActiveCustomerTab('home');
+    setActiveBuilderTab('home');
+    setOnboardingStage('landing');
+    void clearSession().catch(() => Alert.alert('Unable to clear the saved session on this device.'));
+  }, []);
+
+  const expireSession = useCallback((token: string) => {
+    if (token !== activeToken.current) return;
+    resetAccount();
+    Alert.alert('Session expired', 'Sign in again to access your account.');
+  }, [resetAccount]);
+
+  useEffect(() => onUnauthorized(expireSession), [expireSession]);
+
+  useEffect(() => {
+    if (!session) return;
+    const remaining = Date.parse(session.expiresAt) - Date.now();
+    const timer = setTimeout(() => expireSession(session.accessToken), Math.max(0, remaining));
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active' && Date.now() >= Date.parse(session.expiresAt)) {
+        expireSession(session.accessToken);
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [session?.accessToken, session?.expiresAt, expireSession]);
+
+  const beginAccount = useCallback((token: string) => {
+    saveGuestFavorites([]);
+    activeToken.current = token;
+    pendingFavorites.current = new Set();
+    setFavoriteIds([]);
+    setCustomerEnquiries(null);
+    guestLogin.current = false;
+    setFavoriteSearch('');
+    setDetailProperty(null);
+    setInquiries([]);
+    setProperties([]);
+    hasRequestedInitialLocation.current = false;
+  }, []);
+
   const loadAuthenticatedData = useCallback(async (activeSession: StoredSession) => {
     if (['builder', 'owner', 'broker'].includes(activeSession.account.role)) {
-      const [dashboard, providerInquiries] = await Promise.all([
+      const [dashboard, providerInquiries, favorites] = await Promise.all([
         fetchProviderDashboard(activeSession.accessToken),
         fetchProviderInquiries(activeSession.accessToken),
+        fetchFavorites(activeSession.accessToken),
       ]);
+      if (activeToken.current !== activeSession.accessToken) return;
+      setFavoriteIds(favorites.map(property => property.id));
       setProperties(dashboard.listings);
       setInquiries(providerInquiries);
       setListingCapacity(dashboard.capacity.total);
     } else {
       const [catalogue, favorites] = await Promise.all([fetchListings(), fetchFavorites(activeSession.accessToken)]);
+      if (activeToken.current !== activeSession.accessToken) return;
       setProperties(catalogue);
       setFavoriteIds(favorites.map((property) => property.id));
     }
@@ -197,38 +280,85 @@ export default function App() {
       try {
         const existingSession = await readSession();
         if (existingSession) {
+          beginAccount(existingSession.accessToken);
           setSession(existingSession);
           setCurrentUser(mapAccount(existingSession.account));
           if (existingSession.account.requires_role_selection) {
             setOnboardingStage('role_select');
           } else {
             setOnboardingStage('authenticated');
-            void loadAuthenticatedData(existingSession);
+            void loadAuthenticatedData(existingSession).catch(() => {
+              if (activeToken.current === existingSession.accessToken) {
+                Alert.alert('Unable to load account data', 'Please check your connection.');
+              }
+            });
           }
         } else {
           void loadPublicListings();
         }
+      } catch {
+        Alert.alert('Unable to restore your session', 'Please sign in again.');
       } finally {
         setShowSplash(false);
       }
     })();
-  }, [loadAuthenticatedData, loadPublicListings]);
+  }, [beginAccount, loadAuthenticatedData, loadPublicListings]);
 
   // Handlers
+  const refreshBuilder = useCallback(async () => {
+    if (!session || currentUser.role !== 'builder') return;
+    const dashboard = await fetchProviderDashboard(session.accessToken);
+    if (activeToken.current === session.accessToken) {
+      setProperties(dashboard.listings);
+      setListingCapacity(dashboard.capacity.total);
+    }
+  }, [session, currentUser.role]);
+
+  useEffect(() => {
+    const refresh = () => refreshBuilder().catch(() => {});
+    if (activeBuilderTab === 'listings') void refresh();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
+    });
+    return () => listener.remove();
+  }, [activeBuilderTab, refreshBuilder]);
+
+  const openAddProperty = () => {
+    setEditingDraft(undefined);
+    setAddPropertyModalVisible(true);
+  };
+
+  const handleEditProperty = async (property: Property) => {
+    if (!session || !property.sourceId) return;
+    try {
+      const draft = await fetchListingDraft(session.accessToken, property.sourceId);
+      if (activeToken.current !== session.accessToken) return;
+      setEditingDraft(draft);
+      setAddPropertyModalVisible(true);
+    } catch {
+      Alert.alert('Unable to load edits', 'Refresh My Properties and try again.');
+    }
+  };
+
   const handleAddProperty = async (draft: PropertyListingDraft) => {
     if (!session) throw new Error('Please sign in before adding a property.');
     const imageKeys: string[] = [];
     for (const image of draft.images) {
-      imageKeys.push(await uploadLegacyPropertyImage(session.accessToken, image));
+      try {
+        imageKeys.push('key' in image ? image.key : await uploadLegacyPropertyImage(session.accessToken, image));
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Upload failed.';
+        throw new Error(`Photo ${imageKeys.length + 1} of ${draft.images.length} — ${reason}`);
+      }
     }
     const { images, ...propertyPayload } = draft;
-    const listing = await createProviderListing(session.accessToken, {
+    const listing = await submitProviderListing(session.accessToken, {
       ...propertyPayload,
       cover_image: imageKeys[0],
       gallery_images: imageKeys,
-      contact_phone: currentUser.phone,
-    });
-    setProperties((current) => [listing, ...current]);
+    }, editingDraft?.id);
+    if (activeToken.current !== session.accessToken) return;
+    setProperties((current) => [listing, ...current.filter(item => item.id !== listing.id)]);
   };
 
   const handleDeleteProperty = async (id: string) => {
@@ -258,16 +388,40 @@ export default function App() {
     }
   };
 
+  const openGuestLogin = () => {
+    guestLogin.current = true;
+    setDetailProperty(null);
+    setOnboardingStage('otp');
+  };
+
+  const promptForLogin = () => {
+    Alert.alert('Log in first', 'Log in to message a provider, send an enquiry or book a visit.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Log In', onPress: openGuestLogin },
+    ]);
+  };
+
+  const saveProfile = async (updates: ProfileUpdate) => {
+    if (!session) throw new Error('Please log in first.');
+    const account = await updateMyProfile(session.accessToken, updates);
+    if (activeToken.current !== session.accessToken) return;
+    const updated = { ...session, account };
+    await saveSession(updated);
+    if (activeToken.current !== session.accessToken) return;
+    setSession(updated);
+    setCurrentUser(mapAccount(account));
+  };
+
   const handleBookingSubmit = async (newInquiry: Inquiry) => {
     const property = properties.find((item) => item.id === newInquiry.propertyId);
-    if (!session || !property) {
-      setOnboardingStage('otp');
-      throw new Error('Please log in before sending an enquiry.');
-    }
+    if (!session) throw new Error('Please log in before sending an enquiry.');
+    if (!property) throw new Error('This property is no longer available.');
     const inquiry = await submitInquiry(session.accessToken, property, {
       channel: 'form', name: newInquiry.customerName, phone: newInquiry.customerPhone,
+      metadata: { purpose: newInquiry.purpose, visit_date: newInquiry.visitDate },
       email: newInquiry.customerEmail, message: newInquiry.message, move_in_date: newInquiry.moveInDate,
     });
+    if (activeToken.current !== session.accessToken) return;
     setInquiries((current) => [inquiry, ...current]);
   };
 
@@ -277,44 +431,52 @@ export default function App() {
     setInquiries((current) => current.map((inq) => (inq.id === id ? { ...inq, status: 'CONTACTED' } : inq)));
   };
 
-  const handleFavorite = async (propertyId: string) => {
+  const handleFavorite = useCallback(async (propertyId: string) => {
     const property = properties.find((item) => item.id === propertyId);
-    if (!property || !session) {
-      Alert.alert('Login required', 'Please log in to save properties to your favourites.');
-      setOnboardingStage('otp');
+    if (!property) return;
+    if (!session) {
+      try {
+        const ids = new Set(readGuestFavorites());
+        if (ids.has(propertyId)) ids.delete(propertyId);
+        else ids.add(propertyId);
+        const next = [...ids];
+        saveGuestFavorites(next);
+        setFavoriteIds(next);
+      } catch {
+        Alert.alert('Could not save favourites on this device', 'Please check available storage.');
+      }
       return;
     }
-    const isFavorite = await toggleFavorite(session.accessToken, property);
-    setFavoriteIds((current) => isFavorite ? [...new Set([...current, propertyId])] : current.filter((id) => id !== propertyId));
-  };
+    const pending = pendingFavorites.current;
+    if (pending.has(propertyId)) return;
+    pending.add(propertyId);
+    const wasFavorite = favoriteIds.includes(propertyId);
+    const setSaved = (saved: boolean) => {
+      if (pending !== pendingFavorites.current) return;
+      setFavoriteIds((current) => {
+        if (current.includes(propertyId) === saved) return current;
+        return saved ? [...current, propertyId] : current.filter((id) => id !== propertyId);
+      });
+    };
 
-  const handleContact = async (property: Property, channel: 'call' | 'whatsapp'): Promise<boolean> => {
-    if (!session) {
-      Alert.alert('Login required', 'Please log in before contacting a provider.');
-      setOnboardingStage('otp');
-      return false;
-    }
+    setSaved(!wasFavorite);
     try {
-      const inquiry = await submitInquiry(session.accessToken, property, { channel });
-      setInquiries((current) => [inquiry, ...current]);
-      return true;
+      setSaved(await toggleFavorite(session.accessToken, property));
     } catch {
-      Alert.alert('Unable to record enquiry', 'Please try again before contacting the provider.');
-      return false;
+      if (pending === pendingFavorites.current) {
+        setSaved(wasFavorite);
+        Alert.alert('Could not update favourites', 'Please try again.');
+      }
+    } finally {
+      pending.delete(propertyId);
     }
-  };
+  }, [favoriteIds, properties, session]);
 
   const handleLogout = async () => {
+    resetAccount();
     if (session) {
-      try { await logout(session.accessToken); } catch { /* Local token removal still protects this device. */ }
+      try { await logout(session.accessToken); } catch { /* Already signed out locally. */ }
     }
-    await clearSession();
-    setSession(null);
-    setCurrentUser(guestUser);
-    setFavoriteIds([]);
-    setInquiries([]);
-    setOnboardingStage('landing');
-    await loadPublicListings();
   };
 
   const openAdminPanel = () => {
@@ -326,6 +488,21 @@ export default function App() {
   };
 
   // Render main screen content based on user role and active tab
+  const renderProfile = () => (
+    <ProfileScreen
+      account={session?.account}
+      onRequestCode={session ? phone => requestPhoneChangeOtp(session.accessToken, phone) : undefined}
+      onSave={session ? saveProfile : undefined}
+      onLogin={openGuestLogin}
+      onOpenAdmin={openAdminPanel}
+      onLogout={() => { void handleLogout(); }}
+      saved={favoriteIds.length}
+      enquiries={currentUser.role === 'builder' ? inquiries.length : customerEnquiries ?? session?.account.inquiries_count ?? inquiries.length}
+      listings={currentUser.role === 'builder' ? properties.length : undefined}
+      onOpenListings={() => setActiveBuilderTab('listings')}
+    />
+  );
+
   const renderScreenContent = () => {
     if (currentUser.role === 'customer') {
       switch (activeCustomerTab) {
@@ -333,7 +510,7 @@ export default function App() {
           return (
             <CustomerHome
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
               filters={filters}
               onUpdateFilters={handleUpdateFilters}
@@ -348,7 +525,7 @@ export default function App() {
           return (
             <CustomerHome
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
               filters={filters}
               onUpdateFilters={handleUpdateFilters}
@@ -364,11 +541,10 @@ export default function App() {
           return (
             <CustomerHome
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
-              onOpenFilter={() => setFilterModalVisible(true)}
-              filters={filters}
-              onUpdateFilters={setFilters}
-              onClearFilters={() => setFilters(defaultFilters)}
+              onSelectProperty={setDetailProperty}
+              filters={{ ...defaultFilters, searchQuery: favoriteSearch }}
+              onUpdateFilters={next => setFavoriteSearch(next.searchQuery ?? '')}
+              onClearFilters={() => setFavoriteSearch('')}
               favoriteIds={favoriteIds}
               onToggleFavorite={handleFavorite}
               onGoBack={() => setActiveCustomerTab('home')}
@@ -376,6 +552,18 @@ export default function App() {
             />
           );
         case 'messages':
+          if (!session) {
+            return (
+              <View className="flex-1 bg-white px-8 items-center justify-center">
+                <View className="bg-slate-100 p-5 rounded-full"><LockKeyhole size={32} color="#0f172a" /></View>
+                <Text className="mt-5 text-xl font-bold text-slate-950">Inbox locked</Text>
+                <Text className="mt-2 text-sm text-center text-slate-500">Log in to access your conversations.</Text>
+                <TouchableOpacity onPress={openGuestLogin} className="mt-6 px-10 py-3.5 rounded-full bg-slate-950">
+                  <Text className="font-bold text-white">Log In</Text>
+                </TouchableOpacity>
+              </View>
+            );
+          }
           return (
             <MessagesScreen
               userRole="customer"
@@ -384,16 +572,7 @@ export default function App() {
             />
           );
         case 'profile':
-          return (
-            <ProfileScreen
-              currentUser={currentUser}
-              onOpenAuth={() => setOnboardingStage('otp')}
-              onOpenAdmin={openAdminPanel}
-              onLogout={() => { void handleLogout(); }}
-              propertiesCount={properties.length}
-              inquiriesCount={inquiries.length}
-            />
-          );
+          return renderProfile();
         default:
           return null;
       }
@@ -403,10 +582,11 @@ export default function App() {
         case 'home':
           return (
             <BuilderDashboard
+              onEditProperty={handleEditProperty}
               properties={properties}
               inquiries={inquiries}
-              onOpenAddModal={() => setAddPropertyModalVisible(true)}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onOpenAddModal={openAddProperty}
+              onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
               builderName={currentUser.companyName || currentUser.name}
@@ -416,9 +596,11 @@ export default function App() {
         case 'listings':
           return (
             <BuilderPropertiesScreen
+              onRefresh={refreshBuilder}
+              onEditProperty={handleEditProperty}
               properties={properties}
-              onOpenAddModal={() => setAddPropertyModalVisible(true)}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onOpenAddModal={openAddProperty}
+              onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
               onBack={() => setActiveBuilderTab('home')}
@@ -440,27 +622,13 @@ export default function App() {
             <InquiriesScreen
               inquiries={inquiries}
               properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
+              onSelectProperty={setDetailProperty}
               onMarkContacted={handleMarkContacted}
               onOpenChat={(inquiry) => setBuilderActiveChatInquiry(inquiry)}
             />
           );
         case 'profile':
-          return (
-            <ProfileScreen
-              currentUser={currentUser}
-              onOpenAuth={() => setOnboardingStage('otp')}
-              onOpenAdmin={openAdminPanel}
-              onLogout={() => { void handleLogout(); }}
-              propertiesCount={properties.length}
-              inquiriesCount={inquiries.length}
-              listingCapacity={listingCapacity}
-              properties={properties}
-              onSelectProperty={(prop) => setDetailProperty(prop)}
-              favoriteIds={favoriteIds}
-              onToggleFavorite={handleFavorite}
-            />
-          );
+          return renderProfile();
         default:
           return null;
       }
@@ -495,6 +663,7 @@ export default function App() {
       <SafeAreaProvider>
         <OtpLoginScreen
           onLoginSuccess={async (nextSession, signupDetails?: SignupDetails) => {
+            beginAccount(nextSession.accessToken);
             let resolvedSession = nextSession;
 
             // The server marks a number as new only after successful OTP
@@ -508,6 +677,7 @@ export default function App() {
                 // OTP verification has already succeeded. Preserve the session
                 // instead of making the user repeat a successful OTP flow if
                 // the non-critical profile update is temporarily unavailable.
+                if (activeToken.current !== nextSession.accessToken) return;
                 await saveSession(nextSession);
                 setSession(nextSession);
                 setCurrentUser(mapAccount(nextSession.account));
@@ -519,6 +689,7 @@ export default function App() {
               Alert.alert('Account already exists', 'You have been signed in with your saved InvestorMart account type.');
             }
 
+            if (activeToken.current !== resolvedSession.accessToken) return;
             await saveSession(resolvedSession);
             setSession(resolvedSession);
             setCurrentUser(mapAccount(resolvedSession.account));
@@ -526,17 +697,27 @@ export default function App() {
               setOnboardingStage('role_select');
             } else {
               setOnboardingStage('authenticated');
-              await loadAuthenticatedData(resolvedSession);
+              try {
+                await loadAuthenticatedData(resolvedSession);
+              } catch {
+                if (activeToken.current === resolvedSession.accessToken) {
+                  Alert.alert('Unable to load account data', 'Please check your connection.');
+                }
+              }
             }
             setActiveCustomerTab('home');
           }}
           onBack={() => {
-            setOnboardingStage('landing');
+            setOnboardingStage(guestLogin.current ? 'authenticated' : 'landing');
+            guestLogin.current = false;
           }}
           onSkip={() => {
-            setSession(null);
-            setCurrentUser(guestUser);
-            setActiveCustomerTab('home');
+            resetAccount();
+            try {
+              setFavoriteIds(readGuestFavorites());
+            } catch {
+              Alert.alert('Could not load guest favourites on this device.');
+            }
             setOnboardingStage('authenticated');
             void loadPublicListings();
           }}
@@ -553,6 +734,7 @@ export default function App() {
             if (!session) return;
             try {
               const account = await updateMyProfile(session.accessToken, { role });
+              if (activeToken.current !== session.accessToken) return;
               const nextSession = { ...session, account };
               await saveSession(nextSession);
               setSession(nextSession);
@@ -588,63 +770,52 @@ export default function App() {
 
         <BottomNav
           role={currentUser.role}
+          isGuest={!session}
           activeCustomerTab={activeCustomerTab}
           activeBuilderTab={activeBuilderTab}
           onSelectCustomerTab={setActiveCustomerTab}
-          onSelectBuilderTab={(tab) => {
-            if (tab === 'add') {
-              setAddPropertyModalVisible(true);
-            } else {
-              setActiveBuilderTab(tab);
-            }
-          }}
+          onSelectBuilderTab={setActiveBuilderTab}
+          onOpenAddModal={openAddProperty}
           inquiriesCount={inquiries.filter((i) => i.status === 'NEW').length}
         />
 
         {/* Property Detail Modal */}
         <PropertyDetailModal
+          account={session?.account}
           property={detailProperty}
           visible={detailProperty !== null}
           onClose={() => setDetailProperty(null)}
-          onApplyRent={(prop) => {
-            setDetailProperty(null);
-            setBookingProperty(prop);
-          }}
-          onOpenMessages={() => {
-            setDetailProperty(null);
-            setActiveCustomerTab('messages');
-          }}
-          onRecordContact={handleContact}
-          isFavorite={detailProperty ? favoriteIds.includes(detailProperty.id) : false}
+          onSubmitBooking={handleBookingSubmit}
+          onLoginRequired={promptForLogin}
+          onSelectProperty={setDetailProperty}
+          favoriteIds={favoriteIds}
           onToggleFavorite={handleFavorite}
           allProperties={properties}
         />
 
-        {/* Rent Booking & Payment Gateway Modal */}
-        <RentBookingModal
-          property={bookingProperty}
-          visible={bookingProperty !== null}
-          onClose={() => setBookingProperty(null)}
-          onSubmitBooking={handleBookingSubmit}
-        />
-
         {/* Multi-Parameter Filter Modal */}
-        <FilterModal
-          visible={filterModalVisible}
-          onClose={() => setFilterModalVisible(false)}
-          filters={filters}
-          onApplyFilters={handleUpdateFilters}
-          onResetFilters={() => handleUpdateFilters(defaultFilters)}
-          allProperties={properties}
-          cities={cities}
-        />
+        {filterModalVisible && (
+          <FilterModal
+            visible={filterModalVisible}
+            onClose={() => setFilterModalVisible(false)}
+            filters={filters}
+            onApplyFilters={handleUpdateFilters}
+            savedIds={activeCustomerTab === 'favorites' ? favoriteIds : undefined}
+            allProperties={properties}
+            cities={cities}
+          />
+        )}
 
         {/* Builder Add Property Modal */}
-        <AddPropertyModal
-          visible={addPropertyModalVisible}
-          onClose={() => setAddPropertyModalVisible(false)}
-          onAddProperty={handleAddProperty}
-        />
+        {addPropertyModalVisible && (
+          <AddPropertyModal
+            contactPhone={currentUser.phone}
+            visible={addPropertyModalVisible}
+            edit={editingDraft}
+            onClose={() => { setEditingDraft(undefined); setAddPropertyModalVisible(false); }}
+            onAddProperty={handleAddProperty}
+          />
+        )}
         </>}
       </SafeAreaView>
     </SafeAreaProvider>

@@ -22,7 +22,7 @@ class CatalogueService
         $native = $this->nativePublicQuery($request)->with(['provider', 'media'])->get()->map(
             fn (Listing $listing): array => $this->presenter->native($listing),
         );
-        $legacy = $this->legacyQuery($request)->get()->map(
+        $legacy = LegacyMedia::attach($this->legacyQuery($request)->get())->map(
             fn (object $property): array => $this->presenter->legacy($property),
         );
         $items = $native->concat($legacy)->sortByDesc('posted_at')->values();
@@ -48,7 +48,7 @@ class CatalogueService
         if ($source === 'legacy_property') {
             $property = $this->baseLegacyQuery()->where('p.pro_id', $id)->first();
 
-            return $property === null ? null : $this->presenter->legacy($property);
+            return $property === null ? null : $this->presenter->legacy(LegacyMedia::attach(collect([$property]))->first());
         }
 
         return null;
@@ -68,11 +68,10 @@ class CatalogueService
             return $native->values();
         }
 
-        $legacy = DB::table('property')
-            ->where('userid', (string) $provider->legacy_user_id)
-            ->where('is_delete', 0)
-            ->orderByDesc('time')
-            ->get()
+        $legacy = LegacyMedia::attach($this->baseLegacyQuery(false)
+            ->where('p.userid', (string) $provider->legacy_user_id)
+            ->orderByDesc('p.time')
+            ->get())
             ->map(fn (object $property): array => $this->presenter->legacy($property, false));
 
         return $native->concat($legacy)->sortByDesc('posted_at')->values();
@@ -107,7 +106,7 @@ class CatalogueService
         return $query->latest();
     }
 
-    private function baseLegacyQuery(): Builder
+    private function baseLegacyQuery(bool $publicOnly = true): Builder
     {
         return DB::table('property as p')
             ->leftJoin('city as c', 'p.pro_city', '=', 'c.id')
@@ -116,7 +115,7 @@ class CatalogueService
             ->leftJoin('prperty_for as pf', 'p.pro_for', '=', 'pf.id')
             ->select(['p.*', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type'])
             ->where('p.is_delete', 0)
-            ->where('p.status', 1);
+            ->when($publicOnly, fn (Builder $query) => $query->where('p.status', 1));
     }
 
     private function legacyQuery(Request $request): Builder

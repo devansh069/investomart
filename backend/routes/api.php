@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Admin\AdminController;
+use App\Http\Controllers\Api\V1\Admin\PropertyReviewController;
 use App\Http\Controllers\Api\V1\Admin\LegacyPropertyAdminController;
 use App\Http\Controllers\Api\V1\Auth\AuthController;
 use App\Http\Controllers\Api\V1\Inquiries\InquiryController;
@@ -42,8 +43,19 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/properties/{id}/review', [LegacyPropertyAdminController::class, 'review'])->whereNumber('id');
     });
 
-    Route::middleware('auth:sanctum')->group(function (): void {
+    $propertyReviews = static function (): void {
+        Route::get('/properties', [PropertyReviewController::class, 'index']);
+        Route::get('/properties/{id}', [PropertyReviewController::class, 'show'])->whereNumber('id');
+        Route::patch('/properties/{id}/review', [PropertyReviewController::class, 'review'])->whereNumber('id');
+    };
+
+    Route::prefix('local-review')->middleware(\App\Http\Middleware\LocalPropertyReview::class)->group($propertyReviews);
+
+    Route::middleware('auth:sanctum')->group(function () use ($propertyReviews): void {
         Route::get('/me', [AuthController::class, 'me']);
+        Route::put('/me/location-permission', [AuthController::class, 'updateLocationPermission']);
+        Route::post('/me/phone/otp', [AuthController::class, 'requestOtp'])
+            ->middleware('throttle:otp.request')->name('profile.phone.otp');
         Route::patch('/me', [AuthController::class, 'updateMe']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
 
@@ -54,8 +66,9 @@ Route::prefix('v1')->group(function (): void {
         Route::middleware('account.role:builder,owner,broker')->prefix('provider')->group(function (): void {
             Route::get('/dashboard', [ProviderListingController::class, 'dashboard']);
             Route::get('/listings', [ProviderListingController::class, 'index']);
+            Route::get('/listings/{id}/edit', [ProviderListingController::class, 'edit'])->whereNumber('id');
             Route::post('/listings', [ProviderListingController::class, 'store']);
-            Route::post('/property-media/upload-url', [LegacyPropertyMediaController::class, 'uploadUrl']);
+            Route::post('/property-media', [LegacyPropertyMediaController::class, 'upload']);
             Route::patch('/listings/{id}', [ProviderListingController::class, 'update'])->whereNumber('id');
             Route::patch('/listings/{id}/status', [ProviderListingController::class, 'updateStatus'])->whereNumber('id');
             Route::post('/listings/{id}/media/upload-url', [ListingMediaController::class, 'uploadUrl']);
@@ -66,7 +79,8 @@ Route::prefix('v1')->group(function (): void {
             Route::post('/plan-orders/{id}/verify', [PlanController::class, 'verify']);
         });
 
-        Route::middleware('account.role:admin')->prefix('admin')->group(function (): void {
+        Route::middleware('account.role:admin')->prefix('admin')->group(function () use ($propertyReviews): void {
+            Route::group([], $propertyReviews);
             Route::get('/dashboard', [AdminController::class, 'dashboard']);
             Route::get('/listings', [AdminController::class, 'listings']);
             Route::patch('/listings/{id}/review', [AdminController::class, 'reviewListing']);

@@ -1,3 +1,4 @@
+import { apiRequest, ApiError } from '../api/client';
 import * as SecureStore from 'expo-secure-store';
 
 const SESSION_KEY = 'investormart.session.v1';
@@ -5,10 +6,14 @@ const LOCATION_PREF_KEY = 'investormart.location_pref.v1';
 
 export interface StoredSession {
   accessToken: string;
+  expiresAt: string;
   account: {
     id: string;
     phone: string;
     name?: string | null;
+    profile?: Record<string, unknown>;
+    avatar_url?: string | null;
+    inquiries_count?: number;
     email?: string | null;
     role: 'client' | 'builder' | 'owner' | 'broker' | 'admin';
     provider_type?: 'builder' | 'owner' | 'broker' | null;
@@ -29,12 +34,31 @@ export async function readSession(): Promise<StoredSession | null> {
   const serialized = await SecureStore.getItemAsync(SESSION_KEY);
   if (!serialized) return null;
 
+  let session: StoredSession;
   try {
-    return JSON.parse(serialized) as StoredSession;
+    session = JSON.parse(serialized);
+    if (!session?.accessToken || !session.account) throw new Error('Invalid session');
   } catch {
-    await SecureStore.deleteItemAsync(SESSION_KEY);
+    await clearSession();
     return null;
   }
+
+  // Older app versions did not store a deadline. Preserve the original login time.
+  if (!session.expiresAt) {
+    try {
+      const response = await apiRequest<{ expires_at: string }>('me', { accessToken: session.accessToken });
+      session.expiresAt = response.data.expires_at;
+      if (session.expiresAt) await saveSession(session);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) await clearSession();
+      return null;
+    }
+  }
+  if (!(Date.parse(session.expiresAt) > Date.now())) {
+    await clearSession();
+    return null;
+  }
+  return session;
 }
 
 export async function saveSession(session: StoredSession): Promise<void> {

@@ -1,18 +1,18 @@
-import { apiRequest } from './client';
-import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
+import { apiRequest } from './client';
 import type { ApiEnvelope } from './types';
 import type { StoredSession } from '../auth/session';
-import type { Inquiry, Property, User } from '../../types';
+import type { Inquiry, Property, User, ListingProvider } from '../../types';
 
 export interface ApiListing {
   id: string;
   source: 'native' | 'legacy_property';
   source_id: string;
   read_only: boolean;
+  review_note?: string | null;
   reference?: string | null;
   title: string;
-  provider: { id: string; name: string; phone?: string | null; verified: boolean; type?: string | null };
+  provider: ListingProvider;
   type: string;
   listing_type?: string | null;
   bhk?: number | null;
@@ -39,6 +39,8 @@ export interface ApiListing {
 }
 
 export interface ApiInquiry {
+  purpose?: Inquiry['purpose'];
+  visit_date?: string | null;
   id: string;
   status: string;
   channel: string;
@@ -58,6 +60,9 @@ type ApiAccount = StoredSession['account'] & {
 };
 
 export interface ProfileUpdate {
+  phone?: string;
+  challenge_id?: string;
+  otp?: string;
   name?: string;
   email?: string;
   company_name?: string;
@@ -101,15 +106,12 @@ export function mapListing(listing: ApiListing): Property {
   const developerName = typeof rawDetails['builder_name'] === 'string' && rawDetails['builder_name'].trim() !== ''
     ? rawDetails['builder_name'].trim()
     : undefined;
-  const builderOverview = typeof rawDetails['builder_overview'] === 'string' && rawDetails['builder_overview'].trim() !== ''
-    ? rawDetails['builder_overview'].trim()
-    : undefined;
-
   return {
     id: listing.id,
     source: listing.source,
     sourceId: listing.source_id,
     readOnly: listing.read_only,
+    reviewNote: listing.review_note ?? undefined,
     reference: listing.reference || undefined,
     title: listing.title,
     builderId: listing.provider?.id || '',
@@ -118,7 +120,8 @@ export function mapListing(listing: ApiListing): Property {
     builderVerified: Boolean(listing.provider?.verified),
     builderType: listing.provider?.type || undefined,
     developerName,
-    builderOverview,
+    provider: listing.provider,
+    builderOverview: listing.provider?.bio || undefined,
     type,
     listingType: listing.listing_type?.toLowerCase().includes('rent') ? 'Rent' : 'Sale',
     bhk: (listing.bhk != null && listing.bhk > 0) ? listing.bhk : undefined,
@@ -161,6 +164,8 @@ export function mapInquiry(inquiry: ApiInquiry): Inquiry {
     customerPhone: inquiry.customer_phone || '',
     customerEmail: inquiry.customer_email || '',
     message: inquiry.message || `${inquiry.channel} enquiry`,
+    purpose: inquiry.purpose,
+    visitDate: inquiry.visit_date || undefined,
     moveInDate: inquiry.move_in_date || undefined,
     createdAt: inquiry.created_at || '',
     status: inquiry.status as Inquiry['status'],
@@ -181,11 +186,21 @@ export async function requestOtp(phone: string, countryCode = '+91'): Promise<Ot
   return response.data;
 }
 
+export async function requestPhoneChangeOtp(accessToken: string, phone: string): Promise<OtpChallenge> {
+  const response = await apiRequest<OtpChallenge>('me/phone/otp', { method: 'POST', accessToken, body: { phone } });
+  return response.data;
+}
+
+export async function fetchInquiryCount(accessToken: string): Promise<number> {
+  const response = await apiRequest<{ account: ApiAccount }>('me', { accessToken });
+  return response.data.account.inquiries_count ?? 0;
+}
+
 export async function verifyOtp(challengeId: string, phone: string, otp: string): Promise<StoredSession> {
-  const response = await apiRequest<{ access_token: string; account: ApiAccount }>('auth/otp/verify', {
+  const response = await apiRequest<{ access_token: string; expires_at: string; account: ApiAccount }>('auth/otp/verify', {
     method: 'POST', body: { challenge_id: challengeId, phone, otp },
   });
-  return { accessToken: response.data.access_token, account: response.data.account };
+  return { accessToken: response.data.access_token, expiresAt: response.data.expires_at, account: response.data.account };
 }
 
 export async function updateMyProfile(token: string, updates: ProfileUpdate): Promise<StoredSession['account']> {
@@ -227,7 +242,7 @@ export async function toggleFavorite(token: string, property: Property): Promise
   return response.data.is_favorite;
 }
 
-export async function submitInquiry(token: string, property: Property, payload: { channel: 'form' | 'call' | 'whatsapp'; name?: string; phone?: string; email?: string; message?: string; move_in_date?: string }): Promise<Inquiry> {
+export async function submitInquiry(token: string, property: Property, payload: { channel: 'form' | 'call' | 'whatsapp'; name?: string; phone?: string; email?: string; message?: string; move_in_date?: string; metadata?: { purpose?: Inquiry['purpose']; visit_date?: string } }): Promise<Inquiry> {
   if (!property.source || !property.sourceId) throw new Error('This property cannot receive enquiries.');
   const response = await apiRequest<{ inquiry: ApiInquiry }>('inquiries', {
     method: 'POST', accessToken: token,
@@ -250,8 +265,15 @@ export async function updateInquiryStatus(token: string, id: string, status: str
   await apiRequest(`provider/inquiries/${id}/status`, { method: 'PATCH', accessToken: token, body: { status: status.toLowerCase() } });
 }
 
-export async function createProviderListing(token: string, payload: Record<string, unknown>): Promise<Property> {
-  const response = await apiRequest<{ listing: ApiListing }>('provider/listings', { method: 'POST', accessToken: token, body: payload });
+export async function fetchListingDraft(token: string, id: string) {
+  const response = await apiRequest<{ draft: import('../../features/broker/components/AddPropertyModal').ListingEditDraft }>(
+    `provider/listings/${id}/edit`, { accessToken: token }
+  );
+  return response.data.draft;
+}
+
+export async function submitProviderListing(token: string, payload: Record<string, unknown>, id?: string): Promise<Property> {
+  const response = await apiRequest<{ listing: ApiListing }>(id ? `provider/listings/${id}` : 'provider/listings', { method: id ? 'PATCH' : 'POST', accessToken: token, body: payload });
   return mapListing(response.data.listing);
 }
 
@@ -262,33 +284,16 @@ export type PropertyUploadInput = {
   sizeBytes: number;
 };
 
-type PresignedUpload = {
-  upload_url: string;
-  object_key: string;
-  expires_at: string;
-  headers?: Record<string, string>;
-};
-
-/** Uploads a selected device image directly to S3 using a short-lived API URL. */
 export async function uploadLegacyPropertyImage(token: string, image: PropertyUploadInput): Promise<string> {
-  const response = await apiRequest<{ upload: PresignedUpload }>('provider/property-media/upload-url', {
-    method: 'POST', accessToken: token,
-    body: { filename: image.filename, content_type: image.contentType, size_bytes: image.sizeBytes },
-  });
-  const upload = response.data.upload;
+  const body = new FormData();
   const file = new File(image.uri);
-  if (!file.exists) throw new Error('The selected property image is no longer available. Please select it again.');
-  const headers = Object.fromEntries(
-    Object.entries(upload.headers ?? {}).filter(([name]) => name.toLowerCase() !== 'host'),
-  );
-  headers['Content-Type'] = image.contentType;
-  const result = await expoFetch(upload.upload_url, {
-    method: 'PUT',
-    headers,
-    body: file,
+  if (!file.exists || !file.size) throw new Error('This photo is unavailable. Please select it again.');
+  if (file.size > 10 * 1024 * 1024) throw new Error('Choose a photo of 10 MB or less.');
+  body.append('image', file);
+  const response = await apiRequest<{ filename: string }>('provider/property-media', {
+    method: 'POST', accessToken: token, body,
   });
-  if (!result.ok) throw new Error('Unable to upload a property image. Please try again.');
-  return upload.object_key;
+  return response.data.filename;
 }
 
 export type ProviderListingStatusAction = 'paused' | 'archived' | 'restore' | 'delete';

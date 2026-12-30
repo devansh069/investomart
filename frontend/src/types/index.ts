@@ -22,13 +22,30 @@ export type PropertyType =
   | (string & {});
 export type ListingType = 'Rent' | 'Sale';
 export type FurnishingType = 'Fully Furnished' | 'Semi-Furnished' | 'Unfurnished' | (string & {});
-export type PropertyStatus = 'ACTIVE' | 'PAUSED' | 'RENTED' | 'EXPIRED' | 'PLAN_HOLD' | 'PENDING' | 'DRAFT' | 'REJECTED' | 'ARCHIVED';
+export type PropertyStatus = 'ACTIVE' | 'PAUSED' | 'RENTED' | 'EXPIRED' | 'PLAN_HOLD' | 'PENDING' | 'DRAFT' | 'CHANGES_REQUESTED' | 'REJECTED' | 'ARCHIVED';
+
+export interface ListingProvider {
+  available?: boolean;
+  id: string;
+  name: string;
+  verified: boolean;
+  type?: string | null;
+  tagline?: string | null;
+  company?: string | null;
+  bio?: string | null;
+  logo_url?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  contacts?: Record<string, string>;
+}
 
 export interface Property {
+  provider?: ListingProvider;
   id: string;
   source?: 'native' | 'legacy_property';
   sourceId?: string;
   readOnly?: boolean;
+  reviewNote?: string;
   reference?: string;
   title: string;
   builderId?: string;
@@ -69,6 +86,8 @@ export interface Property {
 export type InquiryStatus = 'NEW' | 'SITE_VISIT' | 'CONTACTED' | 'INTERESTED' | 'ACCEPTED';
 
 export interface Inquiry {
+  purpose?: 'enquiry' | 'visit' | 'message' | 'callback';
+  visitDate?: string;
   id: string;
   /** How the client first contacted the provider for this property. */
   channel?: 'FORM' | 'CALL' | 'WHATSAPP';
@@ -100,6 +119,14 @@ export interface GovtResource {
 }
 
 export interface FilterState {
+  listingType?: string;
+  areaUnit?: string;
+  details?: Record<string, string>;
+  providerType?: string;
+  verifiedOnly?: boolean;
+  videoOnly?: boolean;
+  minDeposit?: number | null;
+  maxDeposit?: number | null;
   searchQuery?: string;
   city: string;
   propertyType: string;
