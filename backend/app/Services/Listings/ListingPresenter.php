@@ -76,16 +76,8 @@ class ListingPresenter
     /** @param object $property @return array<string, mixed> */
     public function legacy(object $property, bool $readOnly = true): array
     {
-        $galleryImages = array_values(array_filter(array_map(
-            fn (string $key): ?string => $this->legacyUrl(
-                $property->{$key} ?? null,
-                $key === 'por_baner' ? 'property_folder/prperty_baner' : null,
-            ),
-            ['por_baner', 'por_img_1', 'por_img_2', 'por_img_3', 'por_img_4', 'por_img_5', 'por_img_6', 'por_img_7'],
-        )));
-        $galleryImages = array_values(array_unique($galleryImages));
-        $logoUrl = $this->legacyUrl($property->por_logo ?? null, 'property_folder/propety_logo');
-        $image = $galleryImages[0] ?? $logoUrl;
+        $galleryImages = LegacyMedia::images($property);
+        $image = $galleryImages[0] ?? LegacyMedia::urls($property->por_logo ?? null, 'property_folder/propety_logo')[0] ?? null;
 
         $amenities = $this->legacyAmenities($property);
         $price = $this->legacyPrice($property);
@@ -110,6 +102,10 @@ class ListingPresenter
             'source_id' => (string) $property->pro_id,
             'reference' => 'IM-'.$property->pro_id,
             'read_only' => $readOnly,
+            ...($readOnly ? [] : [
+                'review_note' => $property->rejection_reason ?? null,
+                'review_version' => $property->review_version ?? 0,
+            ]),
             'title' => $this->firstNonEmpty($property->pro_name ?? null, $property->proj ?? null) ?? 'Property listing',
             'provider' => $provider,
             'type' => $this->firstNonEmpty($property->resolved_property_type ?? null, $property->property_type ?? null, $property->pro_type ?? null) ?? 'Property',
@@ -130,6 +126,7 @@ class ListingPresenter
             'amenities' => $amenities,
             'image_url' => $image,
             'images' => $galleryImages,
+            'project_media' => $property->projectMedia ?? [],
             'status' => $this->legacyWorkflowStatus($property),
             'approval_status' => $this->legacyApprovalStatus($property),
             'provider_status' => in_array(($property->mobile_status ?? null), ['paused', 'archived'], true) ? $property->mobile_status : 'active',
@@ -495,7 +492,7 @@ class ListingPresenter
     private function legacyWorkflowStatus(object $property): string
     {
         return match ($property->mobile_status ?? null) {
-            'rejected' => 'REJECTED', 'paused' => 'PAUSED', 'archived' => 'ARCHIVED',
+            'changes_requested' => 'CHANGES_REQUESTED', 'rejected' => 'REJECTED', 'paused' => 'PAUSED', 'archived' => 'ARCHIVED',
             'pending' => 'PENDING', default => (int) ($property->status ?? 0) === 1 ? 'ACTIVE' : 'PENDING',
         };
     }
@@ -510,29 +507,6 @@ class ListingPresenter
         $display = '₹'.number_format($price, 0, '.', ',');
 
         return strtolower($listingType) === 'rent' && $period !== null ? $display.' '.$period : $display;
-    }
-
-    private function legacyUrl(?string $value, ?string $overridePrefix = null): ?string
-    {
-        if (blank($value)) {
-            return null;
-        }
-        if (filter_var($value, FILTER_VALIDATE_URL)) {
-            return $value;
-        }
-        $base = config('investormart.legacy_media_base_url');
-
-        if (blank($base)) {
-            return null;
-        }
-
-        $path = ltrim($value, '/');
-        if (! str_contains($path, '/')) {
-            $prefix = $overridePrefix ?: config('investormart.legacy_property_media_prefix');
-            $path = blank($prefix) ? $path : trim($prefix, '/').'/'.$path;
-        }
-
-        return $base.'/'.$path;
     }
 
     private function mediaUrl(?string $objectKey): ?string

@@ -30,6 +30,12 @@ return [
 
     'disks' => [
 
+        'property_backup' => [
+            'driver' => 'local',
+            'root' => base_path(),
+            'throw' => true,
+        ],
+
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),

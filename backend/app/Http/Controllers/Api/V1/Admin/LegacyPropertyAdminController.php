@@ -135,13 +135,20 @@ class LegacyPropertyAdminController extends ApiController
     private function applyReview(int $propertyId, string $from, string $decision, ?string $reason, int $adminId): void
     {
         $approved = $decision === 'approved';
-        DB::table('property')->where('pro_id', $propertyId)->update([
+        $query = DB::table('property')->where('pro_id', $propertyId);
+        if ((clone $query)->value('source') === 'mobile') {
+            abort_unless($from === 'pending' && $decision !== 'paused', 409, 'Only pending submissions can be reviewed.');
+            $query->where('mobile_status', 'pending')->where('is_delete', 0);
+        }
+        $changed = $query->update([
+            'review_version' => DB::raw('review_version + 1'),
             'status' => $approved ? 1 : 0,
             'mobile_status' => $decision,
             'rejection_reason' => $decision === 'rejected' ? $reason : null,
             'approved_at' => $approved ? now() : null,
             'approved_by' => $adminId,
         ]);
+        abort_unless($changed, 409, 'Reload this submission.');
         $this->writeHistory($propertyId, $from, $decision, $reason, $adminId);
     }
 }

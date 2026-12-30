@@ -19,7 +19,8 @@ import {
 } from './src/core/auth/session';
 import { detectCurrentCity, syncLocationPermission } from './src/core/location/currentCity';
 import {
-  createProviderListing,
+  submitProviderListing,
+  fetchListingDraft,
   fetchCities,
   fetchFavorites,
   fetchInquiryCount,
@@ -43,7 +44,7 @@ import { BottomNav, CustomerTabKey, BuilderTabKey } from './src/shared/component
 import { CustomerHome } from './src/features/discovery/components/CustomerHome';
 import { PropertyDetailModal } from './src/features/discovery/components/PropertyDetailModal';
 import { FilterModal } from './src/features/discovery/components/FilterModal';
-import { AddPropertyModal, type PropertyListingDraft } from './src/features/broker/components/AddPropertyModal';
+import { AddPropertyModal, type PropertyListingDraft, type ListingEditDraft } from './src/features/broker/components/AddPropertyModal';
 import { BuilderDashboard } from './src/features/broker/components/BuilderDashboard';
 import { BuilderPropertiesScreen } from './src/features/broker/components/BuilderPropertiesScreen';
 import { InquiriesScreen } from './src/features/broker/components/InquiriesScreen';
@@ -86,6 +87,7 @@ export default function App() {
 
   // Modals state
   const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<ListingEditDraft>();
   const [addPropertyModalVisible, setAddPropertyModalVisible] = useState(false);
   const [detailProperty, setDetailProperty] = useState<Property | null>(null);
 
@@ -208,6 +210,7 @@ export default function App() {
     setBuilderActiveChatInquiry(null);
     setAdminPanelVisible(false);
     setFilterModalVisible(false);
+    setEditingDraft(undefined);
     setAddPropertyModalVisible(false);
     setActiveCustomerTab('home');
     setActiveBuilderTab('home');
@@ -302,19 +305,55 @@ export default function App() {
   }, [beginAccount, loadAuthenticatedData, loadPublicListings]);
 
   // Handlers
+  const refreshBuilder = useCallback(async () => {
+    if (!session || currentUser.role !== 'builder') return;
+    const dashboard = await fetchProviderDashboard(session.accessToken);
+    if (activeToken.current === session.accessToken) {
+      setProperties(dashboard.listings);
+      setListingCapacity(dashboard.capacity.total);
+    }
+  }, [session, currentUser.role]);
+
+  useEffect(() => {
+    const refresh = () => refreshBuilder().catch(() => {});
+    if (activeBuilderTab === 'listings') void refresh();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
+    });
+    return () => listener.remove();
+  }, [activeBuilderTab, refreshBuilder]);
+
+  const openAddProperty = () => {
+    setEditingDraft(undefined);
+    setAddPropertyModalVisible(true);
+  };
+
+  const handleEditProperty = async (property: Property) => {
+    if (!session || !property.sourceId) return;
+    try {
+      const draft = await fetchListingDraft(session.accessToken, property.sourceId);
+      if (activeToken.current !== session.accessToken) return;
+      setEditingDraft(draft);
+      setAddPropertyModalVisible(true);
+    } catch {
+      Alert.alert('Unable to load edits', 'Refresh My Properties and try again.');
+    }
+  };
+
   const handleAddProperty = async (draft: PropertyListingDraft) => {
     if (!session) throw new Error('Please sign in before adding a property.');
     const imageKeys: string[] = [];
     for (const image of draft.images) {
-      imageKeys.push(await uploadLegacyPropertyImage(session.accessToken, image));
+      imageKeys.push('key' in image ? image.key : await uploadLegacyPropertyImage(session.accessToken, image));
     }
     const { images, ...propertyPayload } = draft;
-    const listing = await createProviderListing(session.accessToken, {
+    const listing = await submitProviderListing(session.accessToken, {
       ...propertyPayload,
       cover_image: imageKeys[0],
       gallery_images: imageKeys,
-    });
-    setProperties((current) => [listing, ...current]);
+    }, editingDraft?.id);
+    if (activeToken.current !== session.accessToken) return;
+    setProperties((current) => [listing, ...current.filter(item => item.id !== listing.id)]);
   };
 
   const handleDeleteProperty = async (id: string) => {
@@ -538,9 +577,10 @@ export default function App() {
         case 'home':
           return (
             <BuilderDashboard
+              onEditProperty={handleEditProperty}
               properties={properties}
               inquiries={inquiries}
-              onOpenAddModal={() => setAddPropertyModalVisible(true)}
+              onOpenAddModal={openAddProperty}
               onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
@@ -551,8 +591,10 @@ export default function App() {
         case 'listings':
           return (
             <BuilderPropertiesScreen
+              onRefresh={refreshBuilder}
+              onEditProperty={handleEditProperty}
               properties={properties}
-              onOpenAddModal={() => setAddPropertyModalVisible(true)}
+              onOpenAddModal={openAddProperty}
               onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
@@ -727,13 +769,8 @@ export default function App() {
           activeCustomerTab={activeCustomerTab}
           activeBuilderTab={activeBuilderTab}
           onSelectCustomerTab={setActiveCustomerTab}
-          onSelectBuilderTab={(tab) => {
-            if (tab === 'add') {
-              setAddPropertyModalVisible(true);
-            } else {
-              setActiveBuilderTab(tab);
-            }
-          }}
+          onSelectBuilderTab={setActiveBuilderTab}
+          onOpenAddModal={openAddProperty}
           inquiriesCount={inquiries.filter((i) => i.status === 'NEW').length}
         />
 
@@ -769,7 +806,8 @@ export default function App() {
           <AddPropertyModal
             contactPhone={currentUser.phone}
             visible={addPropertyModalVisible}
-            onClose={() => setAddPropertyModalVisible(false)}
+            edit={editingDraft}
+            onClose={() => { setEditingDraft(undefined); setAddPropertyModalVisible(false); }}
             onAddProperty={handleAddProperty}
           />
         )}

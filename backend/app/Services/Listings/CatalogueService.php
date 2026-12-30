@@ -22,7 +22,7 @@ class CatalogueService
         $native = $this->nativePublicQuery($request)->with(['provider', 'media'])->get()->map(
             fn (Listing $listing): array => $this->presenter->native($listing),
         );
-        $legacy = $this->legacyQuery($request)->get()->map(
+        $legacy = LegacyMedia::attach($this->legacyQuery($request)->get())->map(
             fn (object $property): array => $this->presenter->legacy($property),
         );
         $items = $native->concat($legacy)->sortByDesc('posted_at')->values();
@@ -48,7 +48,7 @@ class CatalogueService
         if ($source === 'legacy_property') {
             $property = $this->baseLegacyQuery()->where('p.pro_id', $id)->first();
 
-            return $property === null ? null : $this->presenter->legacy($property);
+            return $property === null ? null : $this->presenter->legacy(LegacyMedia::attach(collect([$property]))->first());
         }
 
         return null;
@@ -68,10 +68,10 @@ class CatalogueService
             return $native->values();
         }
 
-        $legacy = $this->baseLegacyQuery(false)
+        $legacy = LegacyMedia::attach($this->baseLegacyQuery(false)
             ->where('p.userid', (string) $provider->legacy_user_id)
             ->orderByDesc('p.time')
-            ->get()
+            ->get())
             ->map(fn (object $property): array => $this->presenter->legacy($property, false));
 
         return $native->concat($legacy)->sortByDesc('posted_at')->values();

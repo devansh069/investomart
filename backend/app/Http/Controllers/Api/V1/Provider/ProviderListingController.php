@@ -44,6 +44,15 @@ class ProviderListingController extends ApiController
         return $this->success(['listing' => $presenter->legacy($property, false)], 'Property submitted for admin approval.', 201);
     }
 
+    public function edit(Request $request, int $id, LegacyPropertyService $properties, ListingPresenter $presenter): JsonResponse
+    {
+        $row = $properties->owned($request->user(), $id);
+        abort_unless($row->source === 'mobile' && $row->mobile_status === 'changes_requested', 409, 'No open edit request.');
+        $listing = $presenter->legacy($properties->find($id), false);
+
+        return $this->success(['draft' => $properties->editDraft($row, $listing)]);
+    }
+
     public function update(Request $request, int $id, LegacyPropertyService $properties, ListingPresenter $presenter): JsonResponse
     {
         $property = $properties->update($request->user(), $id, $this->validatedPayload($request));
@@ -63,6 +72,7 @@ class ProviderListingController extends ApiController
     private function validatedPayload(Request $request): array
     {
         return $request->validate([
+            'review_version' => ['sometimes', 'integer', 'min:0'],
             'title' => ['required', 'string', 'min:3', 'max:100'],
             'listing_type' => ['required', Rule::in(['rent', 'sale', 'Rent', 'Sale'])],
             // ID fields are the production contract. The matching display-name

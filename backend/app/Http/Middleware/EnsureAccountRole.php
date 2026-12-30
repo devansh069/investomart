@@ -12,7 +12,7 @@ class EnsureAccountRole
     {
         $account = $request->user();
 
-        if ($account === null || ! in_array($account->role, $roles, true)) {
+        if ($account === null || $account->is_active === false || ! in_array($account->role, $roles, true)) {
             return response()->json([
                 'success' => false,
                 'message' => 'You do not have permission to perform this action.',

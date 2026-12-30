@@ -1,9 +1,9 @@
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
 import type { StoredSession } from '../../../core/auth/session';
 import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
-  Image,
   ScrollView,
   TouchableOpacity,
   Modal,
@@ -237,7 +237,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
         <ScrollView key={property.id} showsVerticalScrollIndicator={false} className="flex-1">
           {/* Main Photo Gallery Carousel */}
           <View className="relative w-full h-72 bg-slate-900">
-            <Image
+            <PropertyPhoto
               source={{ uri: currentImageUri }}
               onError={() =>
                 setFailedImages((prev) => ({
@@ -309,7 +309,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
                     activeImageIndex === idx ? 'border-slate-950' : 'border-transparent'
                   }`}
                 >
-                  <Image
+                  <PropertyPhoto
                     source={{ uri: failedImages[idx] ? FALLBACK_IMAGE : img }}
                     onError={() => setFailedImages((prev) => ({ ...prev, [idx]: true }))}
                     className="w-16 h-12"

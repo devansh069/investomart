@@ -4,7 +4,7 @@ import { UserRole } from '../../types';
 import { Compass, LockKeyhole, User, Building, MessageSquare, Heart, Home, Plus } from 'lucide-react-native';
 
 export type CustomerTabKey = 'home' | 'explore' | 'favorites' | 'messages' | 'profile';
-export type BuilderTabKey = 'home' | 'listings' | 'add' | 'inquiries' | 'profile';
+export type BuilderTabKey = 'home' | 'listings' | 'inquiries' | 'profile';
 
 interface BottomNavProps {
   role: UserRole;
@@ -13,6 +13,7 @@ interface BottomNavProps {
   activeBuilderTab: BuilderTabKey;
   onSelectCustomerTab: (tab: CustomerTabKey) => void;
   onSelectBuilderTab: (tab: BuilderTabKey) => void;
+  onOpenAddModal: () => void;
   inquiriesCount: number;
 }
 
@@ -23,6 +24,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   activeBuilderTab,
   onSelectCustomerTab,
   onSelectBuilderTab,
+  onOpenAddModal,
   inquiriesCount,
 }) => {
   const isCustomer = role === 'customer';
@@ -38,7 +40,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const builderTabs = [
     { key: 'home' as BuilderTabKey, label: 'Home', icon: Home },
     { key: 'listings' as BuilderTabKey, label: 'Properties', icon: Building },
-    { key: 'add' as BuilderTabKey, label: 'Add', icon: Plus, isCenterButton: true },
+    { key: 'add' as const, label: 'Add', icon: Plus },
     { key: 'inquiries' as BuilderTabKey, label: 'Inquiries', icon: MessageSquare, badge: inquiriesCount },
     { key: 'profile' as BuilderTabKey, label: 'Profile', icon: User },
   ];
@@ -76,17 +78,17 @@ export const BottomNav: React.FC<BottomNavProps> = ({
             const Icon = tab.icon;
             const isActive = activeBuilderTab === tab.key;
 
-            if (tab.isCenterButton) {
+            if (tab.key === 'add') {
               return (
                 <TouchableOpacity
                   key={tab.key}
                   activeOpacity={0.85}
-                  onPress={() => onSelectBuilderTab(tab.key)}
-                  hitSlop={{ top: 25, bottom: 20, left: 20, right: 20 }}
-                  className="items-center px-2 relative"
-                  style={{ top: -16, zIndex: 999 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add property"
+                  onPress={onOpenAddModal}
+                  className="items-center justify-center self-stretch px-2"
                 >
-                  <View className="w-12 h-12 rounded-full bg-slate-950 items-center justify-center shadow-lg border-2 border-white active:scale-95">
+                  <View pointerEvents="none" className="w-12 h-12 rounded-full bg-slate-950 items-center justify-center shadow-lg border-2 border-white">
                     <Plus size={22} color="#ffffff" strokeWidth={2.5} />
                   </View>
                   <Text className="text-[10px] font-bold text-slate-900 mt-0.5">

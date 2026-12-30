@@ -1,5 +1,6 @@
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
 import React, { useEffect, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, ImagePlus, Trash2 } from 'lucide-react-native';
@@ -7,7 +8,18 @@ import { loadPropertyOptions, PropertyPicker, type Option } from './PropertyPick
 import { ApiError } from '../../../core/api/client';
 import type { FurnishingType, ListingType, PropertyType } from '../../../types';
 
-export type PropertyImageDraft = {
+type SavedPhoto = { uri: string; key: string };
+export type ListingEditDraft = {
+  id: string; version: number; note: string; listing_type: ListingType;
+  category: Option; city: Option; locality: Option; project: Option | null;
+  unit: string; furnishing: FurnishingType; phone: string;
+  details: Record<string, string>; flags: Record<string, boolean>;
+  amenities: number[]; photos: SavedPhoto[];
+} & Record<'projectName' | 'developer' | 'configuration' | 'title' | 'price' | 'bedrooms' |
+  'bathrooms' | 'area' | 'deposit' | 'description', string | number | null>;
+
+export type PropertyImageDraft = NewPhoto | SavedPhoto;
+type NewPhoto = {
   uri: string;
   filename: string;
   contentType: 'image/jpeg' | 'image/png' | 'image/webp';
@@ -25,6 +37,7 @@ export type PropertyListingDraft = Record<string, string | number | boolean | st
 };
 
 interface AddPropertyModalProps {
+  edit?: ListingEditDraft;
   contactPhone: string;
   visible: boolean;
   onClose: () => void;
@@ -109,20 +122,20 @@ const booleanFields = [
 
 const initialDetails = Object.fromEntries(detailFields.map(({ key }) => [key, ''])) as Record<string, string>;
 
-export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone, visible, onClose, onAddProperty }) => {
+export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ edit, contactPhone, visible, onClose, onAddProperty }) => {
   const [currentStep, setCurrentStep] = useState<StepKey>(1);
   const [masters, setMasters] = useState<Awaited<ReturnType<typeof loadPropertyOptions>>>();
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [category, setCategory] = useState<Option>();
-  const [city, setCity] = useState<Option>();
-  const [locality, setLocality] = useState<Option>();
-  const [project, setProject] = useState<Option>();
-  const [projectName, setProjectName] = useState('');
-  const [developer, setDeveloper] = useState('');
-  const [phone, setPhone] = useState(contactPhone);
+  const [category, setCategory] = useState<Option | undefined>(edit?.category ?? undefined);
+  const [city, setCity] = useState<Option | undefined>(edit?.city ?? undefined);
+  const [locality, setLocality] = useState<Option | undefined>(edit?.locality ?? undefined);
+  const [project, setProject] = useState<Option | undefined>(edit?.project ?? undefined);
+  const [projectName, setProjectName] = useState(String(edit?.projectName ?? ''));
+  const [developer, setDeveloper] = useState(String(edit?.developer ?? ''));
+  const [phone, setPhone] = useState(edit?.phone || contactPhone);
   const [unit, setUnit] = useState<Option>();
-  const [configuration, setConfiguration] = useState('');
+  const [configuration, setConfiguration] = useState(String(edit?.configuration ?? ''));
   const [expanded, setExpanded] = useState<string>(groups[0].title);
   useEffect(() => {
     let cancelled = false;
@@ -130,23 +143,23 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone
     loadPropertyOptions().then(data => {
       if (cancelled) return;
       setMasters(data);
-      setUnit(data.units.find(item => item.name === 'Sq.ft.') ?? data.units[0]);
+      setUnit(data.units.find(item => item.name === (edit?.unit || 'Sq.ft.')) ?? data.units[0]);
     }).catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [retry]);
-  const [listingType, setListingType] = useState<ListingType>('Rent');
-  const [title, setTitle] = useState('');
-  const [price, setPrice] = useState('');
-  const [bedrooms, setBedrooms] = useState('');
-  const [bathrooms, setBathrooms] = useState('');
-  const [area, setArea] = useState('');
-  const [furnishing, setFurnishing] = useState<FurnishingType>('');
-  const [deposit, setDeposit] = useState('');
-  const [description, setDescription] = useState('');
-  const [amenities, setAmenities] = useState<number[]>([]);
-  const [flags, setFlags] = useState<Record<string, boolean>>({});
-  const [details, setDetails] = useState<Record<string, string>>(initialDetails);
-  const [images, setImages] = useState<PropertyImageDraft[]>([]);
+  const [listingType, setListingType] = useState<ListingType>(edit?.listing_type ?? 'Rent');
+  const [title, setTitle] = useState(String(edit?.title ?? ''));
+  const [price, setPrice] = useState(String(edit?.price ?? ''));
+  const [bedrooms, setBedrooms] = useState(String(edit?.bedrooms ?? ''));
+  const [bathrooms, setBathrooms] = useState(String(edit?.bathrooms ?? ''));
+  const [area, setArea] = useState(String(edit?.area ?? ''));
+  const [furnishing, setFurnishing] = useState<FurnishingType>(edit?.furnishing || '');
+  const [deposit, setDeposit] = useState(String(edit?.deposit ?? ''));
+  const [description, setDescription] = useState(String(edit?.description ?? ''));
+  const [amenities, setAmenities] = useState<number[]>(edit?.amenities ?? []);
+  const [flags, setFlags] = useState<Record<string, boolean>>(edit?.flags ?? {});
+  const [details, setDetails] = useState<Record<string, string>>({ ...initialDetails, ...edit?.details });
+  const [images, setImages] = useState<PropertyImageDraft[]>(edit?.photos ?? []);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const residential = category?.type === '1' && !/plot|land|mixed/i.test(category.name);
@@ -212,7 +225,7 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone
       Alert.alert('Unsupported image', 'Use a JPEG, PNG or WebP property image.');
       return null;
     }
-    const contentType = asset.mimeType as PropertyImageDraft['contentType'];
+    const contentType = asset.mimeType as NewPhoto['contentType'];
     const sizeBytes = asset.fileSize ?? 0;
     if (!asset.uri || sizeBytes > 10 * 1024 * 1024) {
       Alert.alert('Image too large', 'Each property image must be 10 MB or smaller.');
@@ -255,7 +268,7 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone
       const extra = Object.fromEntries(Object.entries(details).filter(([, value]) => value.trim())
         .map(([key, value]) => [key, key === 'unit_size' ? numberValue(value) : value.trim()]));
       await onAddProperty({
-        ...extra, ...flags, images, title: title.trim(), listing_type: listingType,
+        ...extra, ...flags, images, review_version: edit?.version, title: title.trim(), listing_type: listingType,
         category_id: category.id, property_type: category.name, city_id: city.id, city: city.name,
         locality_id: locality.id, location: locality.name, contact_phone: phone.trim(),
         parent_project_id: project?.id, project_name: project?.name || projectName.trim() || undefined,
@@ -280,10 +293,11 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone
 
   return <Modal visible={visible} animationType="slide" onRequestClose={resetAndClose}>
     <SafeAreaView className="flex-1 bg-white" edges={['top', 'bottom']}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
-      <View className="px-5 py-3 flex-row items-center border-b border-slate-100"><TouchableOpacity disabled={isSubmitting} onPress={currentStep === 1 ? resetAndClose : () => setCurrentStep((value) => (value - 1) as StepKey)} className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center"><ArrowLeft size={18} color="#0f172a" /></TouchableOpacity><Text className="flex-1 text-center text-lg font-bold text-slate-900">Add New Property</Text><View className="w-10" /></View>
+      <View className="px-5 py-3 flex-row items-center border-b border-slate-100"><TouchableOpacity disabled={isSubmitting} onPress={currentStep === 1 ? resetAndClose : () => setCurrentStep((value) => (value - 1) as StepKey)} className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center"><ArrowLeft size={18} color="#0f172a" /></TouchableOpacity><Text className="flex-1 text-center text-lg font-bold text-slate-900">{edit ? 'Edit Property' : 'Add New Property'}</Text><View className="w-10" /></View>
       <View className="px-5 py-3 flex-row justify-between border-b border-slate-100">{(['Basic', 'Details', 'Photos', 'Review'] as const).map((label, index) => <TouchableOpacity key={label} onPress={() => goTo((index + 1) as StepKey)} className="items-center"><View className={`w-6 h-6 rounded-full items-center justify-center ${currentStep === index + 1 ? 'bg-slate-950' : 'bg-slate-200'}`}><Text className={`text-xs font-bold ${currentStep === index + 1 ? 'text-white' : 'text-slate-600'}`}>{index + 1}</Text></View><Text className={`text-[10px] mt-1 ${currentStep === index + 1 ? 'font-bold text-slate-950' : 'text-slate-400'}`}>{label}</Text></TouchableOpacity>)}</View>
       <ScrollView key={currentStep} className="flex-1 px-5 pt-4" contentContainerStyle={{ paddingBottom: 112 }} keyboardShouldPersistTaps="handled">
         {currentStep === 1 && <>
+          {edit && <Text className="bg-amber-50 p-4 rounded-xl mb-4 text-amber-900">Requested edits — {edit.note}</Text>}
           <Text className="text-xs text-slate-500 mb-4">Fields marked * are required.</Text>
           {!masters && <TouchableOpacity disabled={!failed} onPress={() => setRetry(n => n + 1)} className="mb-4 p-4 bg-slate-100 rounded-xl">
             <Text>{failed ? 'Could not load property options. Tap to retry.' : 'Loading property options…'}</Text>
@@ -344,10 +358,10 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone
             {masters?.amenities.map(item => <Choice key={item.id} label={item.name} selected={amenities.includes(item.id)} onPress={() => toggleAmenity(item.id)} />)}
           </View>
         </>}
-        {currentStep === 3 && <><Text className="text-base font-bold text-slate-900 mb-1">Real property photos</Text><Text className="text-xs text-slate-500 mb-4">Select up to seven JPEG, PNG or WebP images. The first photo is the cover. Each image must be 10 MB or smaller.</Text><View className="flex-row flex-wrap gap-3">{images.map((image, index) => <View key={`${image.uri}-${index}`} className="w-[30%] aspect-square rounded-xl overflow-hidden border border-slate-200"><Image source={{ uri: image.uri }} className="w-full h-full" /><TouchableOpacity onPress={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))} className="absolute top-1 right-1 bg-white rounded-full p-1"><Trash2 size={14} color="#dc2626" /></TouchableOpacity>{index === 0 && <View className="absolute bottom-0 left-0 right-0 bg-black/60 py-1"><Text className="text-[9px] font-bold text-white text-center">COVER</Text></View>}</View>)}</View>{images.length < 7 && <TouchableOpacity onPress={chooseImage} className="mt-4 h-32 rounded-2xl border-2 border-dashed border-emerald-400 bg-emerald-50 items-center justify-center"><ImagePlus size={25} color="#059669" /><Text className="mt-2 text-sm font-bold text-emerald-800">Add real property photos</Text></TouchableOpacity>}</>}
+        {currentStep === 3 && <><Text className="text-base font-bold text-slate-900 mb-1">Real property photos</Text><Text className="text-xs text-slate-500 mb-4">Select up to seven JPEG, PNG or WebP images. The first photo is the cover. Each image must be 10 MB or smaller.</Text><View className="flex-row flex-wrap gap-3">{images.map((image, index) => <View key={`${image.uri}-${index}`} className="w-[30%] aspect-square rounded-xl overflow-hidden border border-slate-200"><PropertyPhoto source={{ uri: image.uri }} className="w-full h-full" /><TouchableOpacity onPress={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))} className="absolute top-1 right-1 bg-white rounded-full p-1"><Trash2 size={14} color="#dc2626" /></TouchableOpacity>{index === 0 && <View className="absolute bottom-0 left-0 right-0 bg-black/60 py-1"><Text className="text-[9px] font-bold text-white text-center">COVER</Text></View>}</View>)}</View>{images.length < 7 && <TouchableOpacity onPress={chooseImage} className="mt-4 h-32 rounded-2xl border-2 border-dashed border-emerald-400 bg-emerald-50 items-center justify-center"><ImagePlus size={25} color="#059669" /><Text className="mt-2 text-sm font-bold text-emerald-800">Add real property photos</Text></TouchableOpacity>}</>}
         {currentStep === 4 && <>
           <Text className="text-base font-bold text-slate-900 mb-3">Review property listing</Text>
-          {images[0] && <Image source={{ uri: images[0].uri }} className="w-full h-48 rounded-2xl mb-3" resizeMode="cover" />}
+          {images[0] && <PropertyPhoto source={{ uri: images[0].uri }} className="w-full h-48 rounded-2xl mb-3" resizeMode="cover" />}
           <View className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
             <Text className="text-lg font-bold text-slate-950">{title}</Text>
             <Text className="text-sm text-slate-500 mt-1">{locality?.name}, {city?.name}</Text>
@@ -370,7 +384,7 @@ export const AddPropertyModal: React.FC<AddPropertyModalProps> = ({ contactPhone
           ) : null)}
         </>}
       </ScrollView>
-      <View className="absolute bottom-0 left-0 right-0 bg-white border-t border-slate-100 p-5">{currentStep < 4 ? <TouchableOpacity onPress={() => goTo((currentStep + 1) as StepKey)} className="bg-slate-950 py-4 rounded-full flex-row items-center justify-center"><Text className="text-white font-bold">Next</Text><ArrowRight size={17} color="#fff" className="ml-2" /></TouchableOpacity> : <TouchableOpacity disabled={isSubmitting} onPress={publish} className={`py-4 rounded-full flex-row items-center justify-center ${isSubmitting ? 'bg-slate-400' : 'bg-emerald-600'}`}><CheckCircle2 size={17} color="#fff" /><Text className="ml-2 text-white font-bold">{isSubmitting ? 'Uploading photos…' : 'Submit for approval'}</Text></TouchableOpacity>}</View>
+      <View className="absolute bottom-0 left-0 right-0 bg-white border-t border-slate-100 p-5">{currentStep < 4 ? <TouchableOpacity onPress={() => goTo((currentStep + 1) as StepKey)} className="bg-slate-950 py-4 rounded-full flex-row items-center justify-center"><Text className="text-white font-bold">Next</Text><ArrowRight size={17} color="#fff" className="ml-2" /></TouchableOpacity> : <TouchableOpacity disabled={isSubmitting} onPress={publish} className={`py-4 rounded-full flex-row items-center justify-center ${isSubmitting ? 'bg-slate-400' : 'bg-emerald-600'}`}><CheckCircle2 size={17} color="#fff" /><Text className="ml-2 text-white font-bold">{isSubmitting ? 'Uploading photos…' : edit ? 'Resubmit for approval' : 'Submit for approval'}</Text></TouchableOpacity>}</View>
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 };

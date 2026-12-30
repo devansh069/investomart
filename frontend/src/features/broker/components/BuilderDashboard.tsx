@@ -1,5 +1,7 @@
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
+import { ReviewFeedback } from './ReviewFeedback';
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, Alert, Image } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, Alert } from 'react-native';
 import { Property, Inquiry } from '../../../types';
 import type { ProviderListingStatusAction } from '../../../core/api/investormart';
 import { Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
@@ -7,6 +9,7 @@ import { Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crow
 interface BuilderDashboardProps {
   properties: Property[];
   inquiries: Inquiry[];
+  onEditProperty: (property: Property) => void;
   onOpenAddModal: () => void;
   onSelectProperty: (property: Property) => void;
   onDeleteProperty: (id: string) => void;
@@ -18,6 +21,7 @@ interface BuilderDashboardProps {
 export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   properties,
   inquiries,
+  onEditProperty,
   onOpenAddModal,
   onSelectProperty,
   onDeleteProperty,
@@ -118,7 +122,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
           className="bg-white rounded-2xl p-4 border border-slate-200/80 mb-3.5 shadow-xs"
         >
           <View className="flex-row">
-            <Image
+            <PropertyPhoto
               source={{ uri: prop.imageUrl }}
               className="w-24 h-24 rounded-xl bg-slate-100"
               resizeMode="cover"
@@ -139,7 +143,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
                         prop.status === 'ACTIVE' ? 'text-emerald-700' : prop.status === 'RENTED' ? 'text-slate-600' : 'text-amber-700'
                       }`}
                     >
-                      {prop.status}
+                      {prop.status === 'CHANGES_REQUESTED' ? 'Edits requested' : prop.status}
                     </Text>
                   </View>
                 </View>
@@ -165,6 +169,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
             </View>
           </View>
 
+          <ReviewFeedback property={prop} onEdit={onEditProperty} />
           {/* Action Row */}
           <View className="flex-row justify-between items-center pt-3 mt-3 border-t border-slate-100">
             <TouchableOpacity

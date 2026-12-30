@@ -34,13 +34,14 @@ interface RequestOptions {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<ApiEnvelope<T>> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const form = options.body instanceof FormData ? options.body : undefined;
+  const timeout = setTimeout(() => controller.abort(), form ? 90000 : REQUEST_TIMEOUT_MS);
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...options.headers,
   };
 
-  if (options.body !== undefined) {
+  if (!form && options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -51,7 +52,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   try {
     const response = await fetch(`${env.apiBaseUrl}/${path.replace(/^\//, '')}`, {
       method: options.method ?? 'GET',
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined ? undefined : form ?? JSON.stringify(options.body),
       headers,
       signal: controller.signal,
     });

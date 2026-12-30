@@ -22,7 +22,7 @@ export type PropertyType =
   | (string & {});
 export type ListingType = 'Rent' | 'Sale';
 export type FurnishingType = 'Fully Furnished' | 'Semi-Furnished' | 'Unfurnished' | (string & {});
-export type PropertyStatus = 'ACTIVE' | 'PAUSED' | 'RENTED' | 'EXPIRED' | 'PLAN_HOLD' | 'PENDING' | 'DRAFT' | 'REJECTED' | 'ARCHIVED';
+export type PropertyStatus = 'ACTIVE' | 'PAUSED' | 'RENTED' | 'EXPIRED' | 'PLAN_HOLD' | 'PENDING' | 'DRAFT' | 'CHANGES_REQUESTED' | 'REJECTED' | 'ARCHIVED';
 
 export interface ListingProvider {
   available?: boolean;
@@ -45,6 +45,7 @@ export interface Property {
   source?: 'native' | 'legacy_property';
   sourceId?: string;
   readOnly?: boolean;
+  reviewNote?: string;
   reference?: string;
   title: string;
   builderId?: string;

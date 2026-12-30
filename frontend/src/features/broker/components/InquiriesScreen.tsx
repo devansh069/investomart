@@ -1,10 +1,10 @@
+import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
 import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   Alert,
   Linking,
 } from 'react-native';
@@ -267,7 +267,7 @@ export const InquiriesScreen: React.FC<InquiriesScreenProps> = ({
               >
                 {/* Header row: Avatar, Name + Badge, Timestamp */}
                 <View className="flex-row items-start mb-2.5">
-                  <Image
+                  <PropertyPhoto
                     source={{ uri: defaultAvatar }}
                     className="w-11 h-11 rounded-full mr-3"
                   />
@@ -308,7 +308,7 @@ export const InquiriesScreen: React.FC<InquiriesScreenProps> = ({
                   onPress={() => handleViewDetails(inq)}
                   className="bg-slate-50 border border-slate-100 rounded-xl p-2.5 flex-row items-center mb-3"
                 >
-                  <Image
+                  <PropertyPhoto
                     source={{ uri: defaultPropertyImage }}
                     className="w-14 h-12 rounded-lg mr-3"
                     resizeMode="cover"

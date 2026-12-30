@@ -34,6 +34,11 @@ class LegacyPropertyService
     {
         $property = $this->owned($provider, $propertyId);
         $previousStatus = $this->workflowStatus($property);
+        abort_if(in_array($previousStatus, ['pending', 'rejected'], true), 409, 'This submission is not open for editing.');
+        if ($previousStatus === 'changes_requested') {
+            abort_unless(isset($data['review_version']) && (int) $data['review_version'] === (int) $property->review_version,
+                409, 'Reload the latest edit request before resubmitting.');
+        }
         $updates = $this->payload($provider, $this->legacyUserId($provider), $data, []);
         $updates['status'] = 0;
         $updates['mobile_status'] = 'pending';
@@ -42,7 +47,9 @@ class LegacyPropertyService
         $updates['approved_by'] = null;
         $updates['rejection_reason'] = null;
 
-        DB::table('property')->where('pro_id', $propertyId)->update($updates);
+        $updates['reviewed_by_account_id'] = null;
+        $updates['review_version'] = DB::raw('review_version + 1');
+        $this->updateOwnedVersion($property, $updates);
         if (array_key_exists('gallery_images', $data)) {
             $this->syncGallery($propertyId, $data['gallery_images'] ?? []);
         }
@@ -55,6 +62,10 @@ class LegacyPropertyService
     {
         $property = $this->owned($provider, $propertyId);
         $from = $this->workflowStatus($property);
+        if ($action !== 'delete') {
+            $allowed = $action === 'restore' ? ['paused', 'archived'] : ['approved', 'paused'];
+            abort_unless(in_array($from, $allowed, true), 409, 'This action is unavailable in the current review state.');
+        }
         $to = match ($action) {
             'paused' => 'paused',
             'archived' => 'archived',
@@ -70,10 +81,81 @@ class LegacyPropertyService
             $updates['delete_date'] = now();
             $updates['delete_by'] = $this->legacyUserId($provider);
         }
-        DB::table('property')->where('pro_id', $propertyId)->update($updates);
+        $updates['review_version'] = DB::raw('review_version + 1');
+        $this->updateOwnedVersion($property, $updates);
         $this->history($propertyId, $from, $to, null, 'mobile_app');
 
         return $this->find($propertyId);
+    }
+
+    /** Only returned to the authenticated uploader, never on catalogue endpoints. */
+    public function editDraft(object $row, array $listing): array
+    {
+        $fields = [
+            'balconies' => 'pro_bal', 'unit_size' => 'por_sq2', 'address' => 'por_locationmap',
+            'sub_type' => 'por_sub', 'floor_number' => 'floor_number', 'total_floors' => 'totalFloorNumber',
+            'facing' => 'facing', 'overlooking' => 'overlooking', 'flat_view' => 'flat_view',
+            'property_age' => 'property_age', 'transaction_type' => 'transaction_type', 'possession_status' => 'pro_pstatus',
+            'possession_date' => 'pro_posdate', 'completion_date' => 'completiondatem', 'available_from_month' => 'availFromMonth',
+            'price_unit' => 'por_unit', 'plan' => 'por_plan', 'average_price' => 'avg_price',
+            'broker_excuse' => 'brokerExcuse', 'price_per_unit' => 'ppunit', 'price_breakup' => 'price_breakup',
+            'booking_amount' => 'booking_amount', 'maintenance' => 'maintenance', 'unit_number' => 'unit_no',
+            'super_area' => 'super_area', 'project_area' => 'project_area', 'total_units' => 'total_unit',
+            'total_towers' => 'total_tower', 'car_parking' => 'car_parking', 'parking' => 'parking',
+            'flooring' => 'flooring', 'type_of_ownership' => 'type_of_ownership', 'additional_rooms' => 'additional_rooms',
+            'pooja_rooms' => 'pooja_rooms', 'study_rooms' => 'study_rooms', 'servant_rooms' => 'servant_rooms',
+            'other_rooms' => 'others_rooms', 'water_availability' => 'water_availability', 'status_of_electricity' => 'status_of_electricity',
+            'landmarks' => 'landmarks', 'nearby_bus' => 'bus', 'nearby_railway' => 'rls',
+            'nearby_atm' => 'atm', 'nearby_school' => 'school', 'nearby_hospital' => 'hospital',
+            'map_location' => 'pro_locmap', 'video_link' => 'video_link', 'other_features' => 'por_other_feat',
+            'rent_details' => 'por_rent',
+        ];
+        $details = [];
+        foreach ($fields as $key => $column) {
+            $details[$key] = (string) ($row->{$column} ?? '');
+        }
+        $flags = [];
+        foreach (['reserved_parking' => 'reserve_Parking', 'visitor_parking' => 'visitor_Parking',
+            'garden' => 'garden', 'swimming' => 'swimming', 'power_backup' => 'powerbackup',
+            'lift' => 'lift', 'club' => 'club', 'security' => 'security', 'gym' => 'gym'] as $key => $column) {
+            $flags[$key] = (bool) $row->{$column};
+        }
+        $keys = [];
+        for ($i = 1; $i <= 7; $i++) {
+            if ($key = $row->{'por_img_'.$i}) {
+                $keys[] = $key;
+            }
+        }
+        if (! $keys && $row->por_logo) {
+            $keys[] = $row->por_logo;
+        }
+
+        return [
+            'id' => (string) $row->pro_id, 'version' => $row->review_version, 'note' => $row->rejection_reason,
+            'title' => $row->pro_name, 'listing_type' => $listing['listing_type'],
+            'category' => ['id' => $row->pro_cat, 'name' => $listing['type'], 'type' => $row->pro_type],
+            'city' => ['id' => (int) $row->pro_city, 'name' => $listing['city']],
+            'locality' => ['id' => (int) $row->por_location, 'name' => $listing['location']],
+            'project' => $row->project_id ? ['id' => $row->project_id, 'name' => $row->proj] : null,
+            'projectName' => $row->proj, 'developer' => $row->por_builder, 'phone' => $row->por_contact,
+            'configuration' => $row->configuration, 'bedrooms' => $row->por_bed,
+            'bathrooms' => $row->pro_bath, 'price' => $row->por_inr, 'area' => $row->por_size,
+            'unit' => $listing['area_unit'], 'furnishing' => $listing['furnishing'],
+            'deposit' => $listing['deposit'], 'description' => $row->por_overview,
+            'details' => $details, 'flags' => $flags,
+            'amenities' => array_values(array_filter(array_map('intval', explode(',', (string) $row->amenities)))),
+            'photos' => array_map(fn ($key) => [
+                'key' => $key, 'uri' => LegacyMedia::urls($key)[0] ?? '',
+            ], $keys),
+        ];
+    }
+
+    private function updateOwnedVersion(object $property, array $updates): void
+    {
+        $changed = DB::table('property')->where('pro_id', $property->pro_id)->where('userid', $property->userid)
+            ->where('review_version', $property->review_version)->where('mobile_status', $property->mobile_status)
+            ->where('is_delete', 0)->update($updates);
+        abort_unless($changed === 1, 409, 'The listing has changed. Refresh and try again.');
     }
 
     public function owned(Account $provider, int $propertyId): object
@@ -104,7 +186,7 @@ class LegacyPropertyService
 
         abort_if($property === null, 404, 'Property not found.');
 
-        return $property;
+        return LegacyMedia::attach(collect([$property]))->first();
     }
 
     /** @param array<string, mixed> $data @param array<string, mixed> $state @return array<string, mixed> */

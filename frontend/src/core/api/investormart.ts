@@ -1,6 +1,4 @@
 import { apiRequest } from './client';
-import { fetch as expoFetch } from 'expo/fetch';
-import { File } from 'expo-file-system';
 import type { ApiEnvelope } from './types';
 import type { StoredSession } from '../auth/session';
 import type { Inquiry, Property, User, ListingProvider } from '../../types';
@@ -10,6 +8,7 @@ export interface ApiListing {
   source: 'native' | 'legacy_property';
   source_id: string;
   read_only: boolean;
+  review_note?: string | null;
   reference?: string | null;
   title: string;
   provider: ListingProvider;
@@ -111,6 +110,7 @@ export function mapListing(listing: ApiListing): Property {
     source: listing.source,
     sourceId: listing.source_id,
     readOnly: listing.read_only,
+    reviewNote: listing.review_note ?? undefined,
     reference: listing.reference || undefined,
     title: listing.title,
     builderId: listing.provider?.id || '',
@@ -264,8 +264,15 @@ export async function updateInquiryStatus(token: string, id: string, status: str
   await apiRequest(`provider/inquiries/${id}/status`, { method: 'PATCH', accessToken: token, body: { status: status.toLowerCase() } });
 }
 
-export async function createProviderListing(token: string, payload: Record<string, unknown>): Promise<Property> {
-  const response = await apiRequest<{ listing: ApiListing }>('provider/listings', { method: 'POST', accessToken: token, body: payload });
+export async function fetchListingDraft(token: string, id: string) {
+  const response = await apiRequest<{ draft: import('../../features/broker/components/AddPropertyModal').ListingEditDraft }>(
+    `provider/listings/${id}/edit`, { accessToken: token }
+  );
+  return response.data.draft;
+}
+
+export async function submitProviderListing(token: string, payload: Record<string, unknown>, id?: string): Promise<Property> {
+  const response = await apiRequest<{ listing: ApiListing }>(id ? `provider/listings/${id}` : 'provider/listings', { method: id ? 'PATCH' : 'POST', accessToken: token, body: payload });
   return mapListing(response.data.listing);
 }
 
@@ -276,33 +283,14 @@ export type PropertyUploadInput = {
   sizeBytes: number;
 };
 
-type PresignedUpload = {
-  upload_url: string;
-  object_key: string;
-  expires_at: string;
-  headers?: Record<string, string>;
-};
-
-/** Uploads a selected device image directly to S3 using a short-lived API URL. */
 export async function uploadLegacyPropertyImage(token: string, image: PropertyUploadInput): Promise<string> {
-  const response = await apiRequest<{ upload: PresignedUpload }>('provider/property-media/upload-url', {
-    method: 'POST', accessToken: token,
-    body: { filename: image.filename, content_type: image.contentType, size_bytes: image.sizeBytes },
+  const body = new FormData();
+  // React Native resolves the device URI when serializing multipart data.
+  body.append('image', { uri: image.uri, name: image.filename, type: image.contentType } as unknown as Blob);
+  const response = await apiRequest<{ filename: string }>('provider/property-media', {
+    method: 'POST', accessToken: token, body,
   });
-  const upload = response.data.upload;
-  const file = new File(image.uri);
-  if (!file.exists) throw new Error('The selected property image is no longer available. Please select it again.');
-  const headers = Object.fromEntries(
-    Object.entries(upload.headers ?? {}).filter(([name]) => name.toLowerCase() !== 'host'),
-  );
-  headers['Content-Type'] = image.contentType;
-  const result = await expoFetch(upload.upload_url, {
-    method: 'PUT',
-    headers,
-    body: file,
-  });
-  if (!result.ok) throw new Error('Unable to upload a property image. Please try again.');
-  return upload.object_key;
+  return response.data.filename;
 }
 
 export type ProviderListingStatusAction = 'paused' | 'archived' | 'restore' | 'delete';
