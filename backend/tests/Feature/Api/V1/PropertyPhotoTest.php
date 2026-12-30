@@ -49,6 +49,25 @@ class PropertyPhotoTest extends TestCase
         $this->assertCount(1, $local->allFiles('property_folder/property_gallary'));
     }
 
+    public function test_mobile_listing_keeps_linked_project_photos_separate(): void
+    {
+        $row = (object) [
+            'source' => 'mobile', 'pro_id' => 42, 'project_id' => 51, 'por_img_1' => 'villa.jpg',
+        ];
+        $db = $this->app['db'];
+        $project = ['id' => 51, 'status' => 1, 'project_baner' => 'banner.jpg'];
+        foreach ($db->getSchemaBuilder()->getColumns('project') as $column) {
+            if (! $column['nullable'] && $column['default'] === null) {
+                $project[$column['name']] ??= 0;
+            }
+        }
+        $db->table('project')->insert($project);
+        $db->table('project_galery')->insert(['id' => 1, 'reference_id' => 51, 'type' => 1, 'is_delete' => 0, 'galery_image' => 'project.jpg']);
+        LegacyMedia::attach(collect([$row]));
+        $this->assertCount(1, $row->projectMedia['gallery']);
+        $this->assertSame(LegacyMedia::urls('villa.jpg'), LegacyMedia::images($row));
+    }
+
     public function test_legacy_urls_keep_existing_keys_and_resolve_plans_and_lists(): void
     {
         $base = 'https://investormart.s3.ap-south-1.amazonaws.com/';

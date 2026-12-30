@@ -38,9 +38,13 @@ final class LegacyMedia
                 }
             }
             $row->galleryMedia = [];
-            foreach (['2:'.$row->pro_id, '1:'.$row->project_id] as $group) {
-                foreach ($gallery->get($group, []) as $item) {
-                    array_push($row->galleryMedia, ...self::urls($item->galery_image, 'galery_image'));
+            foreach ($gallery->get('2:'.$row->pro_id, []) as $item) {
+                array_push($row->galleryMedia, ...self::urls($item->galery_image, 'galery_image'));
+            }
+            if ($project) {
+                $row->projectMedia['gallery'] = [];
+                foreach ($gallery->get('1:'.$row->project_id, []) as $item) {
+                    array_push($row->projectMedia['gallery'], ...self::urls($item->galery_image, 'galery_image'));
                 }
             }
         }
@@ -62,8 +66,11 @@ final class LegacyMedia
             array_push($images, ...self::urls($row->pro_locmap, 'property_folder/propety_map'));
         }
         array_push($images, ...($row->galleryMedia ?? []));
-        foreach (['project_baner', 'spotlight_baner', 'project_site', 'project_siteb', 'location_plan', 'payment_plan'] as $field) {
-            array_push($images, ...($row->projectMedia[$field] ?? []));
+        // Mobile listings have their own photo set, independent of the selected project.
+        if (($row->source ?? '') !== 'mobile') {
+            foreach (['gallery', 'project_baner', 'spotlight_baner', 'project_site', 'project_siteb', 'location_plan', 'payment_plan'] as $field) {
+                array_push($images, ...($row->projectMedia[$field] ?? []));
+            }
         }
 
         return array_values(array_unique(array_filter($images, fn ($url) => ! preg_match('/\.pdf($|\?)/i', $url))));

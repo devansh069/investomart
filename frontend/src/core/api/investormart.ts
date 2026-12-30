@@ -1,3 +1,4 @@
+import { File } from 'expo-file-system';
 import { apiRequest } from './client';
 import type { ApiEnvelope } from './types';
 import type { StoredSession } from '../auth/session';
@@ -285,8 +286,10 @@ export type PropertyUploadInput = {
 
 export async function uploadLegacyPropertyImage(token: string, image: PropertyUploadInput): Promise<string> {
   const body = new FormData();
-  // React Native resolves the device URI when serializing multipart data.
-  body.append('image', { uri: image.uri, name: image.filename, type: image.contentType } as unknown as Blob);
+  const file = new File(image.uri);
+  if (!file.exists || !file.size) throw new Error('This photo is unavailable. Please select it again.');
+  if (file.size > 10 * 1024 * 1024) throw new Error('Choose a photo of 10 MB or less.');
+  body.append('image', file);
   const response = await apiRequest<{ filename: string }>('provider/property-media', {
     method: 'POST', accessToken: token, body,
   });

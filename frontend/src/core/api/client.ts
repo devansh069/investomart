@@ -1,3 +1,4 @@
+import { fetch as expoFetch } from 'expo/fetch';
 import { env } from '../../config/env';
 import type { ApiEnvelope, ApiErrorBody } from './types';
 
@@ -50,7 +51,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   try {
-    const response = await fetch(`${env.apiBaseUrl}/${path.replace(/^\//, '')}`, {
+    const send = form ? expoFetch : fetch;
+    const response = await send(`${env.apiBaseUrl}/${path.replace(/^\//, '')}`, {
       method: options.method ?? 'GET',
       body: options.body === undefined ? undefined : form ?? JSON.stringify(options.body),
       headers,
@@ -58,7 +60,15 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     });
 
     if (response.status === 401 && options.accessToken) unauthorized?.(options.accessToken);
-    const payload = (await response.json()) as ApiEnvelope<T> | ApiErrorBody;
+    if (response.status === 413) {
+      throw new ApiError('The server rejected the file size. Choose a smaller photo (up to 10 MB).', 413);
+    }
+    let payload: ApiEnvelope<T> | ApiErrorBody;
+    try {
+      payload = await response.json() as ApiEnvelope<T> | ApiErrorBody;
+    } catch {
+      throw new ApiError(`The server returned an unexpected response (HTTP ${response.status}).`, response.status);
+    }
 
     if (!response.ok || !payload.success) {
       const errorBody = payload as ApiErrorBody;
@@ -75,6 +85,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       throw new ApiError('The request timed out.', 408);
     }
 
+    if (form) {
+      throw new ApiError('Photo transfer failed. Check your connection and reselect the photo.', 0);
+    }
     throw new ApiError('Unable to reach the InvestorMart service.', 0);
   } finally {
     clearTimeout(timeout);

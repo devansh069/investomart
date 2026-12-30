@@ -344,7 +344,12 @@ export default function App() {
     if (!session) throw new Error('Please sign in before adding a property.');
     const imageKeys: string[] = [];
     for (const image of draft.images) {
-      imageKeys.push('key' in image ? image.key : await uploadLegacyPropertyImage(session.accessToken, image));
+      try {
+        imageKeys.push('key' in image ? image.key : await uploadLegacyPropertyImage(session.accessToken, image));
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Upload failed.';
+        throw new Error(`Photo ${imageKeys.length + 1} of ${draft.images.length} — ${reason}`);
+      }
     }
     const { images, ...propertyPayload } = draft;
     const listing = await submitProviderListing(session.accessToken, {
