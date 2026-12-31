@@ -16,6 +16,8 @@ android/
 *.key
 *.mobileprovision
 *.pem
+credentials/
+google-services.json
 npm-debug.*
 yarn-debug.*
 yarn-error.*
