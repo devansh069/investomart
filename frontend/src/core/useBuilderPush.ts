@@ -4,7 +4,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import type { StoredSession } from './auth/session';
 import { apiRequest } from './api/client';
 
-type AlertData = { tab: 'listings' | 'inquiries'; inquiryId?: string; event?: string };
+type AlertData = { tab: 'listings' | 'inquiries' | 'notifications'; inquiryId?: string; event?: string };
 type Notifications = typeof import('expo-notifications');
 
 export function useBuilderPush(session: StoredSession | null, onAlert: (data: AlertData, opened: boolean) => void) {
@@ -16,7 +16,7 @@ export function useBuilderPush(session: StoredSession | null, onAlert: (data: Al
 
   useEffect(() => {
     const projectId = Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
-    if (!accessToken || !accountId || !role || !['builder', 'owner', 'broker'].includes(role)
+    if (!accessToken || !accountId || !role || !['builder', 'owner', 'broker', 'client'].includes(role)
       || !projectId || Platform.OS === 'web' || Constants.executionEnvironment === ExecutionEnvironment.StoreClient) return;
     let stopped = false;
     let syncing = false;
@@ -28,7 +28,7 @@ export function useBuilderPush(session: StoredSession | null, onAlert: (data: Al
       if (stopped) return;
       const parse = (notification: import('expo-notifications').Notification) => {
         const data = notification.request.content.data;
-        return data && data.accountId === accountId && (data.tab === 'listings' || data.tab === 'inquiries')
+        return data && data.accountId === accountId && (data.tab === 'listings' || data.tab === 'inquiries' || data.tab === 'notifications')
           ? data as AlertData : null;
       };
       notifications.setNotificationHandler({
@@ -51,7 +51,7 @@ export function useBuilderPush(session: StoredSession | null, onAlert: (data: Al
       if (last) open(last);
       if (Platform.OS === 'android') {
         await notifications.setNotificationChannelAsync('builder', {
-          name: 'Property reviews and enquiries', importance: notifications.AndroidImportance.HIGH, sound: 'default',
+          name: 'Property and visit updates', importance: notifications.AndroidImportance.HIGH, sound: 'default',
         });
       }
       async function sync(prompt = false, devicePushToken?: import('expo-notifications').DevicePushToken) {
@@ -64,11 +64,11 @@ export function useBuilderPush(session: StoredSession | null, onAlert: (data: Al
           }
           if (stopped) return;
           if (!permission.granted) {
-            await apiRequest('provider/push-device', { method: 'DELETE', accessToken });
+            await apiRequest('me/push-device', { method: 'DELETE', accessToken });
             return;
           }
           const token = (await notifications.getExpoPushTokenAsync({ projectId, devicePushToken })).data;
-          if (!stopped) await apiRequest('provider/push-device', {
+          if (!stopped) await apiRequest('me/push-device', {
             method: 'PUT', accessToken, body: { platform: Platform.OS, token },
           });
         } catch { warn(); }

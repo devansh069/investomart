@@ -68,16 +68,48 @@ class BuilderPushTest extends TestCase
         }
         $path = "/api/v1/inquiries/$id/messages";
         $this->postJson($path, ['text' => 'Follow up'])->assertOk()->assertJsonPath('data.messages.0.sender', 'me');
-        $this->getJson('/api/v1/me/inquiries')->assertOk()->assertJsonCount(4, 'data.inquiries');
+        $this->getJson('/api/v1/me/inquiries')->assertOk()->assertJsonCount(1, 'data.inquiries');
         Sanctum::actingAs($other);
         $this->getJson($path)->assertNotFound();
         $this->postJson($path, ['text' => 'test'])->assertNotFound();
         Sanctum::actingAs($this->builder);
-        $this->postJson($path, ['text' => 'Reply'])->assertOk()->assertJsonPath('data.messages.0.sender', 'other');
+        $this->postJson($path, ['text' => 'Reply'])->assertForbidden();
         $jobs = DB::table('im_push_outbox')->orderBy('id')->get();
         $this->assertSame([...$events, 'message'], $jobs->map(fn ($job) => json_decode($job->payload)->data->event)->all());
         $this->assertSame([DB::table('im_push_devices')->where('platform', 'ios')->value('id')], $jobs->pluck('device_id')->unique()->all());
         $this->assertStringNotContainsString('Private text', $jobs->toJson());
+    }
+
+    public function test_only_owner_can_confirm_visit_and_client_receives_one_alert(): void
+    {
+        $client = Account::create(['phone' => '9000000001', 'role' => 'client']);
+        $this->app['auth']->forgetGuards();
+        $this->withToken($client->createToken('mobile-app')->plainTextToken)->putJson('/api/v1/me/push-device', [
+            'platform' => 'android', 'token' => 'ExpoPushToken[client]',
+        ])->assertOk();
+        $catalogue = $this->mock(CatalogueService::class);
+        $catalogue->shouldReceive('find')->andReturn(['title' => 'Villa']);
+        $catalogue->shouldReceive('resolveProvider')->andReturn($this->builder);
+        $id = $this->postJson('/api/v1/inquiries', [
+            'listing_source' => 'legacy_property', 'listing_id' => '1', 'channel' => 'form',
+            'metadata' => ['purpose' => 'visit', 'visit_date' => now()->addDays(2)->toDateString()],
+        ])->assertCreated()->json('data.inquiry.id');
+        $this->getJson('/api/v1/me/alerts')->assertJsonCount(0, 'data.alerts');
+        $this->getJson('/api/v1/me/inquiries')->assertJsonCount(0, 'data.inquiries');
+        $url = "/api/v1/provider/inquiries/$id/status";
+        Sanctum::actingAs(Account::create(['phone' => '9000000003', 'role' => 'builder']));
+        $this->patchJson($url, ['status' => 'accepted'])->assertNotFound();
+        Sanctum::actingAs($this->builder);
+        $this->getJson('/api/v1/me/alerts')->assertJsonPath('data.alerts.0.id', $id);
+        $this->postJson("/api/v1/inquiries/$id/messages", ['text' => 'test'])->assertNotFound();
+        $this->patchJson($url, ['status' => 'accepted'])->assertOk();
+        $this->patchJson($url, ['status' => 'accepted'])->assertOk();
+        Sanctum::actingAs($client);
+        $this->getJson('/api/v1/me/alerts')->assertJsonPath('data.alerts.0.event', 'visit_accepted');
+        $this->patchJson("/api/v1/me/alerts/$id")->assertOk();
+        $this->getJson('/api/v1/me/alerts')->assertJsonPath('data.alerts.0.unread', false);
+        $this->assertDatabaseCount('im_push_outbox', 2);
+        $this->assertSame('visit_accepted', json_decode(DB::table('im_push_outbox')->latest('id')->value('payload'))->data->event);
     }
 
     public function test_expired_session_does_not_receive_pending_push(): void

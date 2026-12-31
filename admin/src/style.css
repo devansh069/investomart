@@ -88,3 +88,8 @@ dd{font-weight:600}
  dl{grid-template-columns:repeat(2,minmax(0,1fr))}
  .line{flex-wrap:wrap}
 }
+.requests{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:18px;margin:22px 0}
+.request{padding:22px}
+.request h2{font-size:20px;margin:12px 0 3px}
+.request dl{margin:16px 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.request dd{font-weight:600}

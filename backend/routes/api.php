@@ -50,6 +50,8 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('/properties/{id}/review', [PropertyReviewController::class, 'review'])->whereNumber('id');
     };
 
+    Route::get('/local-review/inquiries', [AdminController::class, 'inquiries'])
+        ->middleware(\App\Http\Middleware\LocalPropertyReview::class);
     Route::prefix('local-review')->middleware(\App\Http\Middleware\LocalPropertyReview::class)->group($propertyReviews);
 
     Route::middleware('auth:sanctum')->group(function () use ($propertyReviews): void {
@@ -62,6 +64,9 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/favorites', [FavoriteController::class, 'index']);
         Route::put('/favorites/{source}/{id}', [FavoriteController::class, 'toggle'])->whereIn('source', ['native', 'legacy_property']);
+        Route::get('/me/alerts', [InquiryController::class, 'alerts']);
+        Route::patch('/me/alerts/{id}', [InquiryController::class, 'read'])->whereUuid('id');
+        Route::match(['put', 'delete'], '/me/push-device', [PushDeviceController::class, 'sync'])->middleware('account.role:client,builder,owner,broker');
         Route::get('/me/inquiries', [InquiryController::class, 'mine']);
         Route::get('/inquiries/{id}/messages', [InquiryController::class, 'messages'])->whereUuid('id');
         Route::post('/inquiries/{id}/messages', [InquiryController::class, 'send'])->whereUuid('id')->middleware('throttle:60,1');

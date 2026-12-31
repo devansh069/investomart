@@ -51,7 +51,7 @@ export function MessagesScreen({ accessToken, userRole = 'customer', initialInqu
   }, [accessToken, initialInquiry, selected, retry]);
 
   const current = initialInquiry ? conversation(initialInquiry, true) : selected;
-  if (current && accessToken) return <DirectChatScreen key={current.id} accessToken={accessToken}
+  if (current && accessToken) return <DirectChatScreen readOnly={userRole === 'builder'} key={current.id} accessToken={accessToken}
     conversation={current} properties={properties} onSelectProperty={onSelectProperty}
     onBack={() => { setSelected(undefined); onExitChat?.(); }} />;
   if (failed) return <TouchableOpacity className="p-6" onPress={() => setRetry(n => n + 1)}>
@@ -59,6 +59,6 @@ export function MessagesScreen({ accessToken, userRole = 'customer', initialInqu
   </TouchableOpacity>;
   if (!items) return <ActivityIndicator className="mt-10" />;
   return <View className="flex-1 bg-[#FAFAFA]">
-    <InboxScreen conversations={items} userRole={userRole} onSelectConversation={setSelected} />
+    <InboxScreen conversations={items} onSelectConversation={setSelected} />
   </View>;
 }

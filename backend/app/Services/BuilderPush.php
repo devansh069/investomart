@@ -18,7 +18,7 @@ class BuilderPush
             ->where('s.tokenable_type', (new Account)->getMorphClass())
             ->where('s.created_at', '>', now()->subMinutes(config('sanctum.expiration')))
             ->where(fn ($q) => $q->whereNull('s.expires_at')->orWhere('s.expires_at', '>', now()))
-            ->where('a.is_active', true)->whereIn('a.role', ['builder', 'broker', 'owner']);
+            ->where('a.is_active', true)->whereIn('a.role', ['builder', 'broker', 'owner', 'client']);
     }
 
     public static function legacyReview(int $id, string $decision, ?string $reason): void
@@ -74,6 +74,14 @@ class BuilderPush
         ]);
     }
 
+    public static function visitAccepted(Inquiry $inquiry, string $property): void
+    {
+        self::enqueue($inquiry->client_account_id, 'Visit confirmed',
+            self::plainText($property).' — '.($inquiry->metadata['visit_date'] ?? ''), [
+                'event' => 'visit_accepted', 'inquiryId' => $inquiry->id, 'tab' => 'notifications',
+            ]);
+    }
+
     private static function plainText(?string $text): string
     {
         return Str::squish(preg_replace(
@@ -91,7 +99,11 @@ class BuilderPush
         $payload = json_encode(['title' => $title, 'body' => Str::limit($body, 230), 'data' => $data,
             'channelId' => 'builder', 'sound' => 'default', 'priority' => 'high', 'ttl' => 86400], JSON_THROW_ON_ERROR);
         try {
-            foreach (self::devices()->where('a.id', $owner)->pluck('d.id') as $device) {
+            $query = self::devices()->where('a.id', $owner);
+            if ($data['event'] !== 'visit_accepted') {
+                $query->where('a.role', '!=', 'client');
+            }
+            foreach ($query->pluck('d.id') as $device) {
                 DB::table('im_push_outbox')->insert(['device_id' => $device, 'payload' => $payload,
                     'created_at' => now(), 'updated_at' => now(), 'available_at' => now()]);
             }

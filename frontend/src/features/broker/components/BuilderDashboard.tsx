@@ -7,6 +7,7 @@ import type { ProviderListingStatusAction } from '../../../core/api/investormart
 import { Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
 
 interface BuilderDashboardProps {
+  bell: React.ReactNode;
   properties: Property[];
   inquiries: Inquiry[];
   onEditProperty: (property: Property) => void;
@@ -19,7 +20,7 @@ interface BuilderDashboardProps {
 }
 
 export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
-  properties,
+  bell, properties,
   inquiries,
   onEditProperty,
   onOpenAddModal,
@@ -57,15 +58,16 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
         <>
           {/* Top Banner / Greeting */}
           <View className="flex-row justify-between items-center mb-4">
-            <View>
+            <View className="flex-1">
               <Text className="text-xl font-black text-slate-900">Builder Dashboard</Text>
               <Text className="text-xs text-slate-500">{builderName}</Text>
             </View>
 
+            {bell}
             <TouchableOpacity
               onPress={onOpenAddModal}
               activeOpacity={0.85}
-              className="bg-slate-950 px-3.5 py-2 rounded-xl flex-row items-center"
+              className="ml-2 bg-slate-950 px-3 py-2 rounded-xl flex-row items-center"
             >
               <Plus size={15} color="#ffffff" />
               <Text className="text-white text-xs font-bold ml-1">Add Property</Text>

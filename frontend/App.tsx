@@ -7,7 +7,8 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BrandLogo } from './src/shared/components/BrandLogo';
 
-import { onUnauthorized } from './src/core/api/client';
+import { NotificationBell, NotificationCenter, type AppAlert } from './src/shared/components/NotificationCenter';
+import { apiRequest, onUnauthorized } from './src/core/api/client';
 import { readGuestFavorites, saveGuestFavorites } from './src/core/auth/guestFavorites';
 import { User, Property, Inquiry, FilterState } from './src/types';
 import {
@@ -24,13 +25,13 @@ import {
   fetchListingDraft,
   fetchCities,
   fetchFavorites,
-  fetchInquiryCount,
   requestPhoneChangeOtp,
   fetchListings,
   fetchProviderDashboard,
   fetchProviderInquiries,
   logout,
   mapAccount,
+  fetchInquiryCount,
   submitInquiry,
   toggleFavorite,
   updateInquiryStatus,
@@ -101,15 +102,9 @@ export default function App() {
   const pendingFavorites = useRef(new Set<string>());
   const activeToken = useRef<string | null>(null);
   const guestLogin = useRef(false);
-  const [customerEnquiries, setCustomerEnquiries] = useState<number | null>(null);
-  useEffect(() => {
-    if (!session || currentUser.role !== 'customer' || activeCustomerTab !== 'profile') return;
-    let cancelled = false;
-    void fetchInquiryCount(session.accessToken).then(count => {
-      if (!cancelled) setCustomerEnquiries(count);
-    }).catch(() => { /* Keep the last known count when offline. */ });
-    return () => { cancelled = true; };
-  }, [activeCustomerTab, currentUser.role, session?.accessToken, inquiries.length]);
+  const [alerts, setAlerts] = useState<AppAlert[]>([]);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [selectedInquiry, setSelectedInquiry] = useState<string>();
 
   const hasRequestedInitialLocation = useRef(false);
 
@@ -200,7 +195,10 @@ export default function App() {
     hasRequestedInitialLocation.current = false;
     setSession(null);
     setCurrentUser(guestUser);
-    setCustomerEnquiries(null);
+    setMade(undefined);
+    setAlerts([]);
+    setAlertsOpen(false);
+    setSelectedInquiry(undefined);
     guestLogin.current = false;
     setFavoriteSearch('');
     setFavoriteIds([]);
@@ -247,7 +245,10 @@ export default function App() {
     activeToken.current = token;
     pendingFavorites.current = new Set();
     setFavoriteIds([]);
-    setCustomerEnquiries(null);
+    setMade(undefined);
+    setAlerts([]);
+    setAlertsOpen(false);
+    setSelectedInquiry(undefined);
     guestLogin.current = false;
     setFavoriteSearch('');
     setDetailProperty(null);
@@ -324,24 +325,75 @@ export default function App() {
     return () => listener.remove();
   }, [activeBuilderTab, refreshBuilder]);
 
+  const token = session?.accessToken;
+  const [made, setMade] = useState<number>();
+  useEffect(() => {
+    if (!token || currentUser.role !== 'customer' || activeCustomerTab !== 'profile') return;
+    let active = true;
+    void fetchInquiryCount(token).then(count => {
+      if (active && activeToken.current === token) setMade(count);
+    }).catch(() => { /* Keep the last count while offline. */ });
+    return () => { active = false; };
+  }, [token, currentUser.role, activeCustomerTab]);
+  const refreshAlerts = useCallback(async () => {
+    if (!token) return;
+    const result = await apiRequest<{ alerts: AppAlert[] }>('me/alerts', { accessToken: token });
+    if (activeToken.current === token) setAlerts(result.data.alerts);
+  }, [token]);
+  const refreshInquiries = useCallback(async () => {
+    if (!token || currentUser.role !== 'builder') return;
+    const items = await fetchProviderInquiries(token);
+    if (activeToken.current === token) setInquiries(items);
+  }, [token, currentUser.role]);
+
+  useEffect(() => {
+    if (!token) return;
+    const reload = () => {
+      if (AppState.currentState !== 'active') return;
+      void refreshAlerts().catch(() => {});
+      if (activeBuilderTab === 'inquiries') void refreshInquiries().catch(() => {});
+    };
+    reload();
+    const timer = setInterval(reload, 30000);
+    const listener = AppState.addEventListener('change', reload);
+    return () => { clearInterval(timer); listener.remove(); };
+  }, [token, refreshAlerts, refreshInquiries, activeBuilderTab]);
+
+  const markRead = (id: string) => {
+    if (!token) return;
+    setAlerts(items => items.map(item => item.id === id ? { ...item, unread: false } : item));
+    void apiRequest('me/alerts/' + id, { method: 'PATCH', accessToken: token }).catch(() => {});
+  };
+
+  const openInquiry = (id?: string) => {
+    setBuilderActiveChatInquiry(null);
+    setSelectedInquiry(id);
+    setAlertsOpen(false);
+    setActiveBuilderTab('inquiries');
+    if (id) {
+      markRead(id);
+      void refreshInquiries().catch(() => {});
+    }
+  };
+
   useBuilderPush(session, (data, opened) => {
     if (!session) return;
+    void refreshAlerts().catch(() => {});
     if (opened) {
       setDetailProperty(null);
-      setBuilderActiveChatInquiry(null);
-      setActiveBuilderTab(data.tab);
+      setFilterModalVisible(false);
+      setAlertsOpen(false);
     }
-    if (data.tab === 'listings') {
-      void refreshBuilder().catch(() => {});
-      return;
-    }
-    void fetchProviderInquiries(session.accessToken).then(items => {
-      if (activeToken.current !== session.accessToken) return;
-      setInquiries(items);
-      if (opened && data.event === 'message') {
-        setBuilderActiveChatInquiry(items.find(item => item.id === data.inquiryId) ?? null);
+    if (data.tab === 'notifications') {
+      if (opened) {
+        setAlertsOpen(true);
+        if (data.inquiryId) markRead(data.inquiryId);
       }
-    }).catch(() => {});
+    } else if (data.tab === 'listings') {
+      if (opened) setActiveBuilderTab('listings');
+      void refreshBuilder().catch(() => {});
+    } else if (opened) openInquiry(data.inquiryId);
+    else void refreshInquiries().catch(() => {});
   });
 
   const openAddProperty = () => {
@@ -437,19 +489,21 @@ export default function App() {
     const property = properties.find((item) => item.id === newInquiry.propertyId);
     if (!session) throw new Error('Please log in before sending an enquiry.');
     if (!property) throw new Error('This property is no longer available.');
-    const inquiry = await submitInquiry(session.accessToken, property, {
+    await submitInquiry(session.accessToken, property, {
       channel: 'form', name: newInquiry.customerName, phone: newInquiry.customerPhone,
       metadata: { purpose: newInquiry.purpose, visit_date: newInquiry.visitDate },
       email: newInquiry.customerEmail, message: newInquiry.message, move_in_date: newInquiry.moveInDate,
     });
-    if (activeToken.current !== session.accessToken) return;
-    setInquiries((current) => [inquiry, ...current]);
+    if (activeToken.current === session.accessToken && newInquiry.purpose !== 'message') {
+      setMade(count => (count ?? session.account.inquiries_count ?? 0) + 1);
+    }
   };
 
-  const handleMarkContacted = async (id: string) => {
+  const handleInquiryUpdate = async (id: string, status: 'accepted' | 'contacted') => {
     if (!session) return;
-    await updateInquiryStatus(session.accessToken, id, 'contacted');
-    setInquiries((current) => current.map((inq) => (inq.id === id ? { ...inq, status: 'CONTACTED' } : inq)));
+    await updateInquiryStatus(session.accessToken, id, status);
+    if (activeToken.current !== session.accessToken) return;
+    setInquiries(items => items.map(i => i.id === id ? { ...i, status: status === 'accepted' ? 'ACCEPTED' : 'CONTACTED' } : i));
   };
 
   const handleFavorite = useCallback(async (propertyId: string) => {
@@ -518,18 +572,24 @@ export default function App() {
       onOpenAdmin={openAdminPanel}
       onLogout={() => { void handleLogout(); }}
       saved={favoriteIds.length}
-      enquiries={currentUser.role === 'builder' ? inquiries.length : customerEnquiries ?? session?.account.inquiries_count ?? inquiries.length}
+      enquiries={currentUser.role === 'builder' ? inquiries.length : session ? made ?? session.account.inquiries_count ?? 0 : undefined}
       listings={currentUser.role === 'builder' ? properties.length : undefined}
       onOpenListings={() => setActiveBuilderTab('listings')}
     />
   );
+
+  const bell = <NotificationBell unread={alerts.some(item => item.unread)} onPress={() => {
+    if (!session) return promptForLogin();
+    setAlertsOpen(true);
+    void refreshAlerts().catch(() => {});
+  }} />;
 
   const renderScreenContent = () => {
     if (currentUser.role === 'customer') {
       switch (activeCustomerTab) {
         case 'home':
           return (
-            <CustomerHome
+            <CustomerHome bell={bell}
               properties={properties}
               onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
@@ -544,7 +604,7 @@ export default function App() {
           );
         case 'explore':
           return (
-            <CustomerHome
+            <CustomerHome bell={bell}
               properties={properties}
               onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
@@ -560,7 +620,7 @@ export default function App() {
           );
         case 'favorites':
           return (
-            <CustomerHome
+            <CustomerHome bell={bell}
               properties={properties}
               onSelectProperty={setDetailProperty}
               filters={{ ...defaultFilters, searchQuery: favoriteSearch }}
@@ -602,7 +662,7 @@ export default function App() {
       switch (activeBuilderTab) {
         case 'home':
           return (
-            <BuilderDashboard
+            <BuilderDashboard bell={bell}
               onEditProperty={handleEditProperty}
               properties={properties}
               inquiries={inquiries}
@@ -643,8 +703,8 @@ export default function App() {
               inquiries={inquiries}
               properties={properties}
               onSelectProperty={setDetailProperty}
-              onMarkContacted={handleMarkContacted}
-              onOpenChat={(inquiry) => setBuilderActiveChatInquiry(inquiry)}
+              selectedId={selectedInquiry} bell={bell} onOpen={openInquiry}
+              onUpdate={handleInquiryUpdate} onRefresh={refreshInquiries} onMessages={setBuilderActiveChatInquiry}
             />
           );
         case 'profile':
@@ -794,10 +854,22 @@ export default function App() {
           activeCustomerTab={activeCustomerTab}
           activeBuilderTab={activeBuilderTab}
           onSelectCustomerTab={setActiveCustomerTab}
-          onSelectBuilderTab={setActiveBuilderTab}
+          onSelectBuilderTab={tab => {
+            setSelectedInquiry(undefined);
+            setBuilderActiveChatInquiry(null);
+            setActiveBuilderTab(tab);
+          }}
           onOpenAddModal={openAddProperty}
-          inquiriesCount={inquiries.filter((i) => i.status === 'NEW').length}
+          inquiriesCount={alerts.filter(item => item.unread).length}
         />
+
+        {alertsOpen && <NotificationCenter items={alerts} onClose={() => setAlertsOpen(false)}
+          onOpen={item => {
+            if (item.event === 'visit_accepted') {
+              markRead(item.id);
+              Alert.alert('Visit confirmed', [item.property, item.date].filter(Boolean).join(' · '));
+            } else openInquiry(item.id);
+          }} />}
 
         {/* Property Detail Modal */}
         <PropertyDetailModal

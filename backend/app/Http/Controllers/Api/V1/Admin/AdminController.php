@@ -72,12 +72,15 @@ class AdminController extends ApiController
     public function inquiries(Request $request, InquiryController $presenter, CatalogueService $catalogue): JsonResponse
     {
         $query = Inquiry::query()->latest();
+        if ($request->is('*/local-review/inquiries')) {
+            $query->where(fn ($q) => $q->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'));
+        }
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
         $page = $query->paginate(min(max($request->integer('per_page', 25), 1), 100));
 
-        return $this->success(['inquiries' => $page->getCollection()->map(fn (Inquiry $inquiry) => $presenter->present($inquiry, $catalogue->find($inquiry->listing_source, $inquiry->listing_id)))->values()], null, 200, ['pagination' => [
+        return $this->success(['pages' => $page->lastPage(), 'total' => $page->total(), 'inquiries' => $page->getCollection()->map(fn (Inquiry $inquiry) => $presenter->present($inquiry, $catalogue->find($inquiry->listing_source, $inquiry->listing_id)))->values()], null, 200, ['pagination' => [
             'page' => $page->currentPage(), 'per_page' => $page->perPage(), 'total' => $page->total(), 'last_page' => $page->lastPage(),
         ]]);
     }
@@ -87,6 +90,8 @@ class AdminController extends ApiController
         $validated = $request->validate(['status' => ['required', Rule::in(['new', 'contacted', 'site_visit', 'interested', 'accepted', 'closed'])]]);
         $inquiry = Inquiry::query()->find($id);
         abort_if($inquiry === null, 404, 'Inquiry not found.');
+        abort_if(($inquiry->metadata['purpose'] ?? '') === 'visit' && ($validated['status'] === 'accepted' || $inquiry->visit_confirmed_at),
+            409, 'Only the assigned provider can confirm a visit.');
         $inquiry->update(['status' => $validated['status'], 'contacted_at' => $validated['status'] === 'contacted' ? now() : $inquiry->contacted_at]);
         $this->audit($request, 'inquiry.status_updated', 'inquiry', $inquiry->id, ['status' => $validated['status']]);
 

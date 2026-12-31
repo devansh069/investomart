@@ -39,6 +39,9 @@ export interface ApiListing {
 }
 
 export interface ApiInquiry {
+  property_title?: string;
+  listing_source?: string;
+  listing_id?: string;
   last_message?: string | null;
   purpose?: Inquiry['purpose'];
   visit_date?: string | null;
@@ -156,15 +159,15 @@ export function mapInquiry(inquiry: ApiInquiry): Inquiry {
   return {
     id: inquiry.id,
     channel: inquiry.channel.toUpperCase() as Inquiry['channel'],
-    propertyId: property?.id || '',
-    propertyTitle: property?.title || 'Property',
+    propertyId: property?.id || (inquiry.listing_id ? `${inquiry.listing_source}:${inquiry.listing_id}` : ''),
+    propertyTitle: property?.title || inquiry.property_title || 'Property',
     propertyRent: property?.rent || 0,
     propertyLocation: property?.location,
     propertyImage: property?.imageUrl,
     customerName: inquiry.customer_name || 'InvestorMart client',
     customerPhone: inquiry.customer_phone || '',
     customerEmail: inquiry.customer_email || '',
-    message: inquiry.message || `${inquiry.channel} enquiry`,
+    message: inquiry.message || '',
     purpose: inquiry.purpose,
     visitDate: inquiry.visit_date || undefined,
     moveInDate: inquiry.move_in_date || undefined,
