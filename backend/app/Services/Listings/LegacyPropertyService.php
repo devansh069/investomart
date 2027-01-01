@@ -176,11 +176,12 @@ class LegacyPropertyService
     public function find(int $propertyId): object
     {
         $property = DB::table('property as p')
+            ->leftJoin('im_property_terms as terms','terms.pro_id','=','p.pro_id')
             ->leftJoin('city as c', 'p.pro_city', '=', 'c.id')
             ->leftJoin('localities as l', 'p.por_location', '=', 'l.lid')
             ->leftJoin('property_cat as pc', 'p.pro_cat', '=', 'pc.id')
             ->leftJoin('prperty_for as pf', 'p.pro_for', '=', 'pf.id')
-            ->select(['p.*', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type'])
+            ->select(['p.*','terms.capacity_status','terms.slot_type','terms.slot_start','terms.slot_end', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type'])
             ->where('p.pro_id', $propertyId)
             ->first();
 

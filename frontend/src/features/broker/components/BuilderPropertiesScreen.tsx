@@ -30,7 +30,7 @@ interface BuilderPropertiesScreenProps {
   onChangeStatus: (id: string, action: ProviderListingStatusAction) => void;
 }
 
-type FilterTab = 'changes_requested' | 'rejected' | 'all' | 'active' | 'pending' | 'paused' | 'archived';
+type FilterTab = 'expired' | 'plan_hold' | 'changes_requested' | 'rejected' | 'all' | 'active' | 'pending' | 'paused' | 'archived';
 
 export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = ({
   properties,
@@ -43,7 +43,7 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
 
   const [refreshing, setRefreshing] = useState(false);
   const tabs: Record<FilterTab, string> = {
-    all: 'All', pending: 'Pending', changes_requested: 'Edits requested',
+    all: 'All', expired: 'Expired', plan_hold: 'Plan hold', pending: 'Pending', changes_requested: 'Edits requested',
     rejected: 'Rejected', active: 'Active', paused: 'Paused', archived: 'Archived',
   };
   const matching = (tab: FilterTab) => properties.filter(prop => tab === 'all' || prop.status.toLowerCase() === tab);
@@ -52,6 +52,9 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
   const statusAction = (property: Property): { label: string; action: ProviderListingStatusAction; confirmation: string } | null => {
     if (property.status === 'ACTIVE') {
       return { label: 'Deactivate listing', action: 'paused', confirmation: 'This property will be hidden from clients until you restore it.' };
+    }
+    if (property.delisted || property.status === 'EXPIRED' || property.status === 'PLAN_HOLD') {
+      return { label: 'List again', action: 'restore', confirmation: 'Use an available slot or view premium plans.' };
     }
     if (property.status === 'PAUSED' || property.status === 'ARCHIVED') {
       return { label: 'Restore for approval', action: 'restore', confirmation: 'This property will be sent to the admin for approval before it is visible to clients.' };
@@ -106,7 +109,7 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
       );
     }
     const labels: Partial<Record<PropertyStatus, string>> = {
-      CHANGES_REQUESTED: 'Edits requested', PENDING: 'Pending approval', REJECTED: 'Rejected', PAUSED: 'Paused', ARCHIVED: 'Archived', PLAN_HOLD: 'Plan hold',
+      CHANGES_REQUESTED: 'Edits requested', PENDING: 'Pending approval', REJECTED: 'Rejected', PAUSED: 'Paused', ARCHIVED: 'Archived', PLAN_HOLD: 'Plan hold', EXPIRED: 'Expired',
     };
     return (
       <View className="bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">

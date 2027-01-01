@@ -45,6 +45,10 @@ export interface Property {
   source?: 'native' | 'legacy_property';
   sourceId?: string;
   readOnly?: boolean;
+  slotType?: 'free' | 'premium';
+  slotStart?: string;
+  slotEnd?: string;
+  delisted?: boolean;
   reviewNote?: string;
   reference?: string;
   title: string;

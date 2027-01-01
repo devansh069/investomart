@@ -27,7 +27,7 @@ import {
   fetchFavorites,
   requestPhoneChangeOtp,
   fetchListings,
-  fetchProviderDashboard,
+  fetchProviderDashboard, changeVisibility, type ListingCapacity,
   fetchProviderInquiries,
   logout,
   mapAccount,
@@ -47,6 +47,7 @@ import { CustomerHome } from './src/features/discovery/components/CustomerHome';
 import { PropertyDetailModal } from './src/features/discovery/components/PropertyDetailModal';
 import { FilterModal } from './src/features/discovery/components/FilterModal';
 import { AddPropertyModal, type PropertyListingDraft, type ListingEditDraft } from './src/features/broker/components/AddPropertyModal';
+import { ListingManager } from './src/features/broker/components/ListingManager';
 import { BuilderDashboard } from './src/features/broker/components/BuilderDashboard';
 import { BuilderPropertiesScreen } from './src/features/broker/components/BuilderPropertiesScreen';
 import { InquiriesScreen } from './src/features/broker/components/InquiriesScreen';
@@ -81,7 +82,9 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User>(guestUser);
   const [properties, setProperties] = useState<Property[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
-  const [listingCapacity, setListingCapacity] = useState(10);
+  const [capacity, setListingCapacity] = useState<ListingCapacity>();
+  const [preferred, setPreferred] = useState<string>();
+  const [manager, setManager] = useState<'plans' | 'listings' | null>(null);
 
   // Active navigation tabs
   const [activeCustomerTab, setActiveCustomerTab] = useState<CustomerTabKey>('home');
@@ -216,6 +219,9 @@ export default function App() {
     setFavoriteIds([]);
     setInquiries([]);
     setProperties([]);
+    setListingCapacity(undefined);
+    setManager(null);
+    setPreferred(undefined);
     setFilters(defaultFilters);
     setDetailProperty(null);
     setAdminPanelVisible(false);
@@ -266,6 +272,9 @@ export default function App() {
     setDetailProperty(null);
     setInquiries([]);
     setProperties([]);
+    setListingCapacity(undefined);
+    setManager(null);
+    setPreferred(undefined);
     hasRequestedInitialLocation.current = false;
   }, []);
 
@@ -280,7 +289,7 @@ export default function App() {
       setFavoriteIds(favorites.map(property => property.id));
       setProperties(dashboard.listings);
       setInquiries(providerInquiries);
-      setListingCapacity(dashboard.capacity.total);
+      setListingCapacity(dashboard.capacity);
     } else {
       const [catalogue, favorites] = await Promise.all([fetchListings(), fetchFavorites(activeSession.accessToken)]);
       if (activeToken.current !== activeSession.accessToken) return;
@@ -324,18 +333,29 @@ export default function App() {
     const dashboard = await fetchProviderDashboard(session.accessToken);
     if (activeToken.current === session.accessToken) {
       setProperties(dashboard.listings);
-      setListingCapacity(dashboard.capacity.total);
+      setListingCapacity(dashboard.capacity);
     }
   }, [session, currentUser.role]);
 
   useEffect(() => {
     const refresh = () => refreshBuilder().catch(() => {});
-    if (activeBuilderTab === 'listings') void refresh();
+    if (activeBuilderTab === 'listings' || activeBuilderTab === 'home' || manager) void refresh();
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') void refresh();
     });
     return () => listener.remove();
-  }, [activeBuilderTab, refreshBuilder]);
+  }, [activeBuilderTab, refreshBuilder, manager]);
+
+  useEffect(() => {
+    if (!capacity) return;
+    const dates = [capacity.expires_at, ...properties.filter(p => p.status === 'ACTIVE').map(p => p.slotEnd)];
+    const next = Math.min(...dates.map(d => d ? Date.parse(d) : Infinity).filter(d => d > Date.now()));
+    if (!Number.isFinite(next)) return;
+    const timer = setInterval(() => {
+      if (Date.now() >= next) refreshBuilder().catch(() => {});
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [capacity, properties, refreshBuilder]);
 
   const token = session?.accessToken;
   const [made, setMade] = useState<number>();
@@ -483,6 +503,7 @@ export default function App() {
       // Provider deletion is a soft delete in the legacy database. It is no
       // longer returned by the provider API, so remove it from this device too.
       setProperties((current) => current.filter((item) => item.id !== id));
+      void refreshBuilder().catch(() => {});
     } catch {
       Alert.alert('Unable to delete property', 'Please try again. Your property has not been removed.');
     }
@@ -492,6 +513,16 @@ export default function App() {
     const property = properties.find((item) => item.id === id);
     if (!property || !session || property.readOnly) return;
     try {
+      if (action === 'paused' || property.delisted || property.status === 'EXPIRED' || property.status === 'PLAN_HOLD') {
+        if (action !== 'paused' && capacity && capacity.active >= capacity.total) {
+          setPreferred(id);
+          setManager('plans');
+          return;
+        }
+        await changeVisibility(session.accessToken, id, action === 'paused' ? 'delist' : 'list');
+        await refreshBuilder();
+        return;
+      }
       const listing = await updateProviderListingStatus(session.accessToken, property, action);
       setProperties((current) => current.map((item) => item.id === id ? listing : item));
       if (action === 'restore') {
@@ -715,7 +746,8 @@ export default function App() {
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
               builderName={currentUser.companyName || currentUser.name}
-              listingCapacity={listingCapacity}
+              listingCapacity={capacity?.total ?? 10}
+              onManage={() => { setPreferred(undefined); setManager('listings'); }}
             />
           );
         case 'listings':
@@ -883,6 +915,12 @@ export default function App() {
       <SafeAreaView className="flex-1 bg-white" edges={['top', 'left', 'right']}>
         <StatusBar style="dark" />
 
+        {session && currentUser.role === 'builder' && capacity && (
+          <ListingManager key={capacity.account_token} token={session.accessToken} properties={properties}
+            capacity={capacity} refresh={refreshBuilder} page={manager} navigate={setManager}
+            preferred={preferred} setPreferred={setPreferred}
+            restore={id => handleChangePropertyStatus(id, 'restore')} />
+        )}
         {adminPanelVisible && session ? (
           <AdminPanelScreen accessToken={session.accessToken} onBack={() => setAdminPanelVisible(false)} />
         ) : <>

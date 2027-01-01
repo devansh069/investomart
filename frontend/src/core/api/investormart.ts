@@ -9,6 +9,10 @@ export interface ApiListing {
   source: 'native' | 'legacy_property';
   source_id: string;
   read_only: boolean;
+  slot_type?: Property['slotType'];
+  slot_start?: string;
+  slot_end?: string;
+  capacity_status?: string;
   review_note?: string | null;
   reference?: string | null;
   title: string;
@@ -116,6 +120,8 @@ export function mapListing(listing: ApiListing): Property {
     source: listing.source,
     sourceId: listing.source_id,
     readOnly: listing.read_only,
+    slotType: listing.slot_type, slotStart: listing.slot_start, slotEnd: listing.slot_end,
+    delisted: listing.capacity_status === 'delisted',
     reviewNote: listing.review_note ?? undefined,
     reference: listing.reference || undefined,
     title: listing.title,
@@ -259,8 +265,22 @@ export async function submitInquiry(token: string, property: Property, payload: 
   return mapInquiry(response.data.inquiry);
 }
 
-export async function fetchProviderDashboard(token: string): Promise<{ listings: Property[]; capacity: { total: number; active: number; plan_hold: number } }> {
-  const response = await apiRequest<{ listings: ApiListing[]; listing_capacity: { total: number; active: number; plan_hold: number } }>('provider/dashboard', { accessToken: token });
+export interface ListingCapacity {
+  total: number;
+  active: number;
+  free_used: number;
+  plan_hold: number;
+  expires_at?: string;
+  account_token: string;
+  apple_ready: boolean;
+}
+
+export function changeVisibility(accessToken: string, listing: string, action: 'list' | 'free' | 'delist') {
+  return apiRequest('provider/visibility', { method: 'POST', accessToken, body: { listing, action } });
+}
+
+export async function fetchProviderDashboard(token: string): Promise<{ listings: Property[]; capacity: ListingCapacity }> {
+  const response = await apiRequest<{ listings: ApiListing[]; listing_capacity: ListingCapacity }>('provider/dashboard', { accessToken: token });
   return { listings: response.data.listings.map(mapListing), capacity: response.data.listing_capacity };
 }
 

@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\ProviderSubscription;
+use App\Services\Payments\AppleListings;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -13,3 +15,27 @@ Schedule::command('investormart:refresh-listing-capacity')
     ->withoutOverlapping();
 
 Schedule::command('investormart:push')->everyTenSeconds()->withoutOverlapping(5);
+
+Schedule::call(function () {
+    $apple = app(AppleListings::class);
+    if (! $apple::configured()) {
+        return;
+    }
+    ProviderSubscription::whereIn('status', ['active', 'expired'])->whereNotNull('apple_transaction')
+        ->where('apple_environment', config('apple.sandbox') ? 'Sandbox' : 'Production')
+        ->where('expires_at', '>', now()->subDays(60))
+        ->where(function ($query) {
+            $query->whereBetween('expires_at', [now()->subMinutes(10), now()->addMinutes(2)]);
+            if (now()->minute === 0) {
+                $query->orWhereNotNull('apple_transaction');
+            }
+        })->with('provider')->chunkById(50, function ($plans) use ($apple) {
+            foreach ($plans as $plan) {
+                try {
+                    $apple->verify($plan->provider, $plan->apple_transaction);
+                } catch (Throwable $exception) {
+                    report($exception);
+                }
+            }
+        });
+})->name('apple-listing-renewals')->everyMinute()->withoutOverlapping();

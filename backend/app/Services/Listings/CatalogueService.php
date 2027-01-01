@@ -40,7 +40,7 @@ class CatalogueService
     public function find(string $source, string $id): ?array
     {
         if ($source === 'native') {
-            $listing = Listing::query()->with(['provider', 'media'])->find($id);
+            $listing = $this->nativePublicQuery(new Request())->with(['provider', 'media'])->find($id);
 
             return $listing === null ? null : $this->presenter->native($listing);
         }
@@ -99,7 +99,8 @@ class CatalogueService
         $query = Listing::query()
             ->where('approval_status', 'approved')
             ->where('provider_status', 'active')
-            ->where('capacity_status', 'eligible');
+            ->where('capacity_status', 'eligible')
+            ->where(fn($q)=>$q->whereNull('slot_end')->orWhere('slot_end','>',now()));
 
         $this->applyNativeFilters($query, $request);
 
@@ -109,13 +110,16 @@ class CatalogueService
     private function baseLegacyQuery(bool $publicOnly = true): Builder
     {
         return DB::table('property as p')
+            ->leftJoin('im_property_terms as terms','terms.pro_id','=','p.pro_id')
             ->leftJoin('city as c', 'p.pro_city', '=', 'c.id')
             ->leftJoin('localities as l', 'p.por_location', '=', 'l.lid')
             ->leftJoin('property_cat as pc', 'p.pro_cat', '=', 'pc.id')
             ->leftJoin('prperty_for as pf', 'p.pro_for', '=', 'pf.id')
-            ->select(['p.*', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type'])
+            ->select(['p.*','terms.capacity_status','terms.slot_type','terms.slot_start','terms.slot_end', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type'])
             ->where('p.is_delete', 0)
-            ->when($publicOnly, fn (Builder $query) => $query->where('p.status', 1));
+            ->when($publicOnly, fn (Builder $query) => $query->where('p.status', 1)
+                ->where(fn($q)=>$q->whereNull('terms.pro_id')->orWhere('terms.capacity_status','eligible'))
+                ->where(fn($q)=>$q->whereNull('terms.slot_end')->orWhere('terms.slot_end','>',now())));
     }
 
     private function legacyQuery(Request $request): Builder

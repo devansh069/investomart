@@ -17,6 +17,7 @@ interface BuilderDashboardProps {
   onChangeStatus: (id: string, action: ProviderListingStatusAction) => void;
   builderName: string;
   listingCapacity?: number;
+  onManage: () => void;
 }
 
 export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
@@ -28,7 +29,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   onDeleteProperty,
   onChangeStatus,
   builderName,
-  listingCapacity = 10,
+  listingCapacity = 10, onManage,
 }) => {
   const totalListings = properties.length;
   const activeListings = properties.filter((p) => p.status === 'ACTIVE').length;
@@ -38,6 +39,9 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   const listingAction = (property: Property): { label: string; action: ProviderListingStatusAction; message: string } | null => {
     if (property.status === 'ACTIVE') {
       return { label: 'Deactivate', action: 'paused', message: 'This property will be hidden from clients until you restore it.' };
+    }
+    if (property.delisted || property.status === 'EXPIRED' || property.status === 'PLAN_HOLD') {
+      return { label: 'List again', action: 'restore', message: 'Use an available slot or view premium plans.' };
     }
     if (property.status === 'PAUSED' || property.status === 'ARCHIVED') {
       return { label: 'Restore', action: 'restore', message: 'This property will be sent for admin approval before it becomes live.' };
@@ -97,18 +101,24 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
             </View>
           </View>
 
-          <View className="bg-slate-950 rounded-3xl p-4 mb-5 overflow-hidden">
-            <View className="absolute -right-5 -top-5 w-24 h-24 rounded-full bg-amber-400/20" />
+          <TouchableOpacity accessibilityRole="button" onPress={onManage} activeOpacity={0.88}
+            className="bg-slate-950 rounded-3xl p-5 mb-5 overflow-hidden">
+            <View className="absolute -right-8 -top-14 w-40 h-40 rounded-full bg-amber-400/10" />
             <View className="flex-row items-center justify-between">
-              <View className="flex-1 mr-3">
-                <View className="flex-row items-center"><Crown size={15} color="#fbbf24" /><Text className="ml-1.5 text-xs font-bold text-amber-300">LISTING CAPACITY</Text></View>
-                <Text className="text-white text-lg font-black mt-1">{activeListings} / {listingCapacity} active listings</Text>
-                <Text className="text-slate-300 text-xs mt-1">{remainingFreeSlots} slots left. Approved listings beyond capacity stay on hold until a plan is active.</Text>
+              <View className="flex-row items-center">
+                <Crown size={17} color="#fbbf24" />
+                <Text className="ml-2 font-bold text-amber-300">{listingCapacity === 10 ? 'Free tier' : 'Premium ' + listingCapacity}</Text>
               </View>
-              <View className="bg-white/10 rounded-2xl px-3 py-2"><Text className="text-white text-xs font-bold">Plan</Text><Text className="text-amber-300 text-[10px] font-semibold">Add slots</Text></View>
+              <Text className="text-xs text-slate-300">{remainingFreeSlots} available</Text>
             </View>
-            {pausedListings > 0 && <Text className="mt-3 text-[11px] font-semibold text-amber-200">{pausedListings} listing{pausedListings === 1 ? '' : 's'} paused or expired - continue them when capacity is available.</Text>}
-          </View>
+            <Text className="text-white text-2xl font-black mt-3">{activeListings} / {listingCapacity} active listings</Text>
+            <View className="h-2 my-3 rounded-full bg-slate-700 overflow-hidden">
+              <View className="h-full rounded-full bg-amber-400" style={{width: (Math.min(1, activeListings / listingCapacity) * 100 + '%') as `${number}%`}} />
+            </View>
+            <Text className="text-slate-300 text-xs">10 free slots · 3 months per free listing</Text>
+            {pausedListings > 0 && <Text className="text-amber-200 mt-2 text-xs">{pausedListings} inactive · Review your listings</Text>}
+            <Text className="mt-4 font-bold text-white">Manage listings &amp; plans  →</Text>
+          </TouchableOpacity>
 
           {/* Property Listings Management Header */}
           <View className="flex-row justify-between items-center mb-3">

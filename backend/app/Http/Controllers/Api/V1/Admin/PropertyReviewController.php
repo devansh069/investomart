@@ -87,6 +87,9 @@ class PropertyReviewController extends ApiController
             ]);
         });
 
+        if ($approved) {
+            app(\App\Services\Listings\ListingCapacityService::class)->approved($id);
+        }
         BuilderPush::legacyReview($id, $decision, $reason);
         return $this->success(['state' => $decision]);
     }

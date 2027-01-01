@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Provider;
 
 use App\Http\Controllers\Api\V1\ApiController;
 use App\Models\Account;
+use App\Services\Listings\ListingCapacityService;
 use App\Services\Listings\CatalogueService;
 use App\Services\Listings\LegacyPropertyService;
 use App\Services\Listings\ListingPresenter;
@@ -17,10 +18,11 @@ class ProviderListingController extends ApiController
     {
         /** @var Account $provider */
         $provider = $request->user();
+        $capacity = app(ListingCapacityService::class)->rebalance($provider);
         $listings = $catalogue->providerListings($provider);
 
         return $this->success([
-            'listing_capacity' => ['total' => 10, 'active' => $listings->where('status', 'ACTIVE')->count(), 'plan_hold' => 0],
+            'listing_capacity' => $capacity + ['apple_ready'=>\App\Services\Payments\AppleListings::configured(),'plan_hold'=>$listings->where('status','PLAN_HOLD')->count()],
             'listings' => $listings->values(),
             'summary' => [
                 'pending' => $listings->where('status', 'PENDING')->count(),
@@ -30,8 +32,18 @@ class ProviderListingController extends ApiController
         ]);
     }
 
+    public function visibility(Request $request, ListingCapacityService $capacity): JsonResponse
+    {
+        $data = $request->validate([
+            'listing'=>['required','string','max:80'],
+            'action'=>['required','in:list,free,delist'],
+        ]);
+        return $this->success($capacity->rebalance($request->user(),$data['listing'],$data['action']));
+    }
+
     public function index(Request $request, CatalogueService $catalogue): JsonResponse
     {
+        app(ListingCapacityService::class)->rebalance($request->user());
         return $this->success(['listings' => $catalogue->providerListings($request->user())->values()]);
     }
 

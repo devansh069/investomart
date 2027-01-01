@@ -87,8 +87,8 @@ Route::prefix('v1')->group(function (): void {
             Route::post('/listings/{id}/media', [ListingMediaController::class, 'attach']);
             Route::get('/inquiries', [InquiryController::class, 'providerIndex']);
             Route::patch('/inquiries/{id}/status', [InquiryController::class, 'updateStatus']);
-            Route::post('/plans/{code}/orders', [PlanController::class, 'createOrder']);
-            Route::post('/plan-orders/{id}/verify', [PlanController::class, 'verify']);
+            Route::post('/visibility', [ProviderListingController::class,'visibility']);
+            Route::post('/apple-purchases', [PlanController::class,'apple'])->middleware('throttle:30,1');
         });
 
         Route::middleware('account.role:admin')->prefix('admin')->group(function () use ($propertyReviews): void {

@@ -19,7 +19,10 @@ class RefreshListingCapacity extends Command
         Account::query()
             ->where(function ($query): void {
                 $query->whereHas('listings')
-                    ->orWhereHas('subscriptions');
+                    ->orWhereHas('subscriptions')
+                    ->orWhere(function ($q) {
+                        $q->whereIn('role',['builder','owner','broker'])->whereNotNull('legacy_user_id');
+                    });
             })
             ->orderBy('id')
             ->chunkById(100, function ($providers) use ($capacity, &$processed): void {

@@ -117,12 +117,13 @@ class LegacyPropertyAdminController extends ApiController
     private function propertyQuery(): Builder
     {
         return DB::table('property as p')
+            ->leftJoin('im_property_terms as terms','terms.pro_id','=','p.pro_id')
             ->leftJoin('city as c', 'p.pro_city', '=', 'c.id')
             ->leftJoin('localities as l', 'p.por_location', '=', 'l.lid')
             ->leftJoin('property_cat as pc', 'p.pro_cat', '=', 'pc.id')
             ->leftJoin('prperty_for as pf', 'p.pro_for', '=', 'pf.id')
             ->leftJoin('app_users as u', 'p.userid', '=', 'u.id')
-            ->select(['p.*', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type', 'u.name as provider_name', 'u.mobile_number as provider_mobile']);
+            ->select(['p.*','terms.capacity_status','terms.slot_type','terms.slot_start','terms.slot_end', 'c.city as resolved_city', 'l.lname as resolved_location', 'pc.name as resolved_property_type', 'pf.name as resolved_listing_type', 'u.name as provider_name', 'u.mobile_number as provider_mobile']);
     }
 
     private function writeHistory(int $propertyId, string $from, string $to, ?string $reason, int $adminId): void
@@ -151,6 +152,9 @@ class LegacyPropertyAdminController extends ApiController
         ]);
         abort_unless($changed, 409, 'Reload this submission.');
         $this->writeHistory($propertyId, $from, $decision, $reason, $adminId);
+        if ($approved) {
+            app(\App\Services\Listings\ListingCapacityService::class)->approved($propertyId);
+        }
         BuilderPush::legacyReview($propertyId, $decision, $reason);
     }
 }

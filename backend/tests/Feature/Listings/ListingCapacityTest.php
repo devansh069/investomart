@@ -51,14 +51,14 @@ class ListingCapacityTest extends TestCase
             'id' => (string) Str::uuid(),
             'provider_account_id' => $provider->id,
             'plan_code' => 'premium_20',
-            'additional_slots' => 20,
+            'additional_slots' => 10,
             'status' => 'active',
             'starts_at' => now()->subMinute(),
             'expires_at' => now()->addDays(30),
         ]);
-        $capacity->rebalance($provider);
+        $capacity->rebalance($provider, purchase:true);
 
-        $this->assertSame(30, $capacity->capacityFor($provider));
+        $this->assertSame(20, $capacity->capacityFor($provider));
         $this->assertSame(11, Listing::query()->where('provider_account_id', $provider->id)->where('capacity_status', 'eligible')->count());
     }
 }

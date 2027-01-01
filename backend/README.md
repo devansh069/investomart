@@ -9,7 +9,7 @@ Standalone Laravel 13 API for the InvestorMart mobile applications and the exist
 - MySQL in staging/production
 - Laravel Sanctum for mobile access tokens
 - S3-compatible media storage
-- Razorpay Orders for the current one-time paid-plan flow
+- Apple StoreKit 2 for premium listing plans. See [setup and testing](../APPLE_LISTINGS.md).
 
 ## Local setup
 
