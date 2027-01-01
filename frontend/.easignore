@@ -21,3 +21,5 @@ npm-debug.*
 yarn-debug.*
 yarn-error.*
 .DS_Store
+!modules/listing-store/ios/
+!modules/listing-store/android/

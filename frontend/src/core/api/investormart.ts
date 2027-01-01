@@ -273,6 +273,7 @@ export interface ListingCapacity {
   expires_at?: string;
   account_token: string;
   apple_ready: boolean;
+  google_ready: boolean;
 }
 
 export function changeVisibility(accessToken: string, listing: string, action: 'list' | 'free' | 'delist') {

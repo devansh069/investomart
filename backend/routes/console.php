@@ -2,6 +2,7 @@
 
 use App\Models\ProviderSubscription;
 use App\Services\Payments\AppleListings;
+use App\Services\Payments\GoogleListings;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -39,3 +40,27 @@ Schedule::call(function () {
             }
         });
 })->name('apple-listing-renewals')->everyMinute()->withoutOverlapping();
+
+Schedule::call(function () {
+    $google = app(GoogleListings::class);
+    if (! $google::configured()) {
+        return;
+    }
+    ProviderSubscription::whereIn('status', ['active', 'expired'])
+        ->whereNotNull('google_purchase_token')
+        ->where('expires_at', '>', now()->subDays(60))
+        ->where(function ($query) {
+            $query->whereBetween('expires_at', [now()->subMinutes(10), now()->addMinutes(2)]);
+            if (now()->minute === 0) {
+                $query->orWhereNotNull('google_purchase_token');
+            }
+        })->with('provider')->chunkById(50, function ($plans) use ($google) {
+            foreach ($plans as $plan) {
+                try {
+                    $google->verify($plan->provider, $plan->google_purchase_token);
+                } catch (Throwable $exception) {
+                    report($exception);
+                }
+            }
+        });
+})->name('google-listing-renewals')->everyMinute()->withoutOverlapping();

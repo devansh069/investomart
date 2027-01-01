@@ -89,6 +89,7 @@ Route::prefix('v1')->group(function (): void {
             Route::patch('/inquiries/{id}/status', [InquiryController::class, 'updateStatus']);
             Route::post('/visibility', [ProviderListingController::class,'visibility']);
             Route::post('/apple-purchases', [PlanController::class,'apple'])->middleware('throttle:30,1');
+            Route::post('/google-purchases', [PlanController::class, 'google'])->middleware('throttle:30,1');
         });
 
         Route::middleware('account.role:admin')->prefix('admin')->group(function () use ($propertyReviews): void {

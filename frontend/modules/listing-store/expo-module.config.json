@@ -1,4 +1,5 @@
 {
-  "platforms": ["apple"],
-  "apple": { "modules": ["ListingStoreModule"] }
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ListingStoreModule"] },
+  "android": { "modules": ["expo.modules.listingstore.ListingStoreModule"] }
 }

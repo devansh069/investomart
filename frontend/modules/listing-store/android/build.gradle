@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.investormart.modules'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.listingstore"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  implementation 'com.android.billingclient:billing-ktx:7.1.1'
+}

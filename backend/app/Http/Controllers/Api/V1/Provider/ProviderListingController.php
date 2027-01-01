@@ -8,6 +8,8 @@ use App\Services\Listings\ListingCapacityService;
 use App\Services\Listings\CatalogueService;
 use App\Services\Listings\LegacyPropertyService;
 use App\Services\Listings\ListingPresenter;
+use App\Services\Payments\AppleListings;
+use App\Services\Payments\GoogleListings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -22,7 +24,11 @@ class ProviderListingController extends ApiController
         $listings = $catalogue->providerListings($provider);
 
         return $this->success([
-            'listing_capacity' => $capacity + ['apple_ready'=>\App\Services\Payments\AppleListings::configured(),'plan_hold'=>$listings->where('status','PLAN_HOLD')->count()],
+            'listing_capacity' => $capacity + [
+                'apple_ready' => AppleListings::configured(),
+                'google_ready' => GoogleListings::configured(),
+                'plan_hold' => $listings->where('status', 'PLAN_HOLD')->count(),
+            ],
             'listings' => $listings->values(),
             'summary' => [
                 'pending' => $listings->where('status', 'PENDING')->count(),

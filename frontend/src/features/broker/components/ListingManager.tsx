@@ -20,19 +20,25 @@ type Props = {
   refresh: () => Promise<void>;
   restore: (id: string) => Promise<void>;
 };
-interface AppleStore {
+interface ListingStore {
   prices(ids: string[]): Promise<Record<string, string>>;
   unfinished(account: string): Promise<string[]>;
+  restore?: (account: string) => Promise<string[]>;
   buy(id: string, account: string): Promise<string>;
   finish(transaction: string): Promise<void>;
   addListener(name: string, callback: (e: {account: string}) => void): { remove(): void };
 }
 
-const store = Platform.OS === 'ios' ? requireOptionalNativeModule<AppleStore>('ListingStore') : null;
+const isApple = Platform.OS === 'ios';
+const isGoogle = Platform.OS === 'android';
+const isMobileStore = isApple || isGoogle;
+const store = isMobileStore ? requireOptionalNativeModule<ListingStore>('ListingStore') : null;
+const storeName = isGoogle ? 'Google Play' : 'Apple';
+const manageUrl = isGoogle ? 'https://play.google.com/store/account/subscriptions' : 'https://apps.apple.com/account/subscriptions';
 const plans = [
   [20, '₹499'], [50, '₹999'], [100, '₹1,999'], [200, '₹3,999'],
 ] as const;
-const product = (tier: number) => 'com.investormart.app.premium' + tier + '.month';
+const product = (tier: number) => (isGoogle ? 'com.investormart.premium' : 'com.investormart.app.premium') + tier + '.month';
 const date = (value: string) => new Date(value).toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'});
 
 export function ListingManager({preferred, setPreferred, token, properties, capacity, page, navigate, refresh, restore}: Props) {
@@ -43,7 +49,7 @@ export function ListingManager({preferred, setPreferred, token, properties, capa
   const account = capacity.account_token;
   const paid = capacity.total > 10;
   const free = 10 - capacity.free_used;
-  const ready = store && capacity.apple_ready && account;
+  const ready = Boolean(store && account && (isApple ? capacity.apple_ready : isGoogle ? capacity.google_ready : false));
   const run = useCallback(async (operation: () => Promise<void>, silent = false) => {
     if (lock.current) return;
     lock.current = true;
@@ -60,14 +66,20 @@ export function ListingManager({preferred, setPreferred, token, properties, capa
 
   const verify = useCallback(async (transaction: string, listing?: string) => {
     setRetry(true);
-    await apiRequest('provider/apple-purchases', { method: 'POST', accessToken: token, body: {transaction, listing} });
+    if (isGoogle) {
+      await apiRequest('provider/google-purchases', { method: 'POST', accessToken: token, body: { purchase_token: transaction, listing } });
+    } else {
+      await apiRequest('provider/apple-purchases', { method: 'POST', accessToken: token, body: { transaction, listing } });
+    }
     await store?.finish(transaction);
     setRetry(false);
   }, [token]);
 
-  const recover = useCallback(async () => {
+  const recover = useCallback(async (includeAll = false) => {
     if (!store || !ready) return;
-    const pending = await store.unfinished(account);
+    const pending = includeAll && store.restore
+      ? await store.restore(account)
+      : await store.unfinished(account);
     for (const id of pending) await verify(id);
     setRetry(false);
     if (pending.length) await refresh();
@@ -96,7 +108,8 @@ export function ListingManager({preferred, setPreferred, token, properties, capa
       if (!store || !ready || paid || !prices[id]) return;
       if (await recover()) return;
       const latest = await fetchProviderDashboard(token);
-      if (latest.capacity.total > 10 || !latest.capacity.apple_ready || latest.capacity.account_token !== account) {
+      const latestReady = isApple ? latest.capacity.apple_ready : isGoogle ? latest.capacity.google_ready : false;
+      if (latest.capacity.total > 10 || !latestReady || latest.capacity.account_token !== account) {
         await refresh();
         Alert.alert('Plans updated', 'Check your current plan before purchasing.');
         return;
@@ -104,7 +117,7 @@ export function ListingManager({preferred, setPreferred, token, properties, capa
       const result = await store.buy(id, account);
       if (result === 'cancelled') return;
       if (result === 'pending') {
-        Alert.alert('Awaiting approval', 'Your plan will activate after Apple confirms payment.');
+        Alert.alert('Awaiting approval', 'Your plan will activate after ' + storeName + ' confirms payment.');
         return;
       }
       await verify(result, preferred);
@@ -157,9 +170,9 @@ export function ListingManager({preferred, setPreferred, token, properties, capa
       {planPage && <>
         {preferred && <Text className="mb-2 text-emerald-800 font-bold">First to list · {properties.find(item => item.id === preferred)?.title}</Text>}
         <Text className="font-black text-xl text-slate-950">Monthly premium plans</Text>
-        <Text className="text-slate-600 mt-1 mb-4 leading-5">Each total includes your 10 free slots. Apple charges the monthly price automatically until you cancel. Cancel at least 24 hours before renewal. Premium listings remain active through the paid period.</Text>
-        {paid && <Text className="text-slate-700 mb-3">Manage your plan in Apple Subscriptions. Delist a property to reuse a slot now.</Text>}
-        {Platform.OS === 'ios' && <Pressable onPress={() => Linking.openURL('https://apps.apple.com/account/subscriptions')} className="mb-4">
+        <Text className="text-slate-600 mt-1 mb-4 leading-5">Each total includes your 10 free slots. {storeName} charges the monthly price automatically until you cancel. Cancel before renewal. Premium listings remain active through the paid period.</Text>
+        {paid && <Text className="text-slate-700 mb-3">Manage your plan in {storeName} Subscriptions. Delist a property to reuse a slot now.</Text>}
+        {isMobileStore && <Pressable onPress={() => Linking.openURL(manageUrl)} className="mb-4">
           <Text className="text-blue-700 font-bold">Manage or cancel subscription</Text>
         </Pressable>}
         {plans.map(([tier, fallback]) => {
@@ -171,16 +184,16 @@ export function ListingManager({preferred, setPreferred, token, properties, capa
               <Text className="font-black text-lg text-slate-950">{prices[id] || fallback} / mo</Text>
             </View>
             <Text className="text-slate-500 mt-1">{tier} total listings · {tier-10} premium</Text>
-            {Platform.OS === 'ios' && !paid && <Pressable disabled={!enabled} onPress={() => purchase(id)}
+            {isMobileStore && !paid && <Pressable disabled={!enabled} onPress={() => purchase(id)}
               className={'mt-3 py-3 rounded-xl items-center ' + (enabled ? 'bg-amber-400' : 'bg-slate-100')}>
-              <Text className="font-bold text-slate-900">{busy ? 'Please wait…' : enabled ? 'Subscribe with Apple' : 'Purchase unavailable'}</Text>
+              <Text className="font-bold text-slate-900">{busy ? 'Please wait…' : enabled ? 'Subscribe with ' + storeName : 'Purchase unavailable'}</Text>
             </Pressable>}
             {tier === capacity.total && <Text className="text-emerald-700 mt-2 font-bold">Current plan</Text>}
           </View>;
         })}
-        {Platform.OS !== 'ios' ? <Text className="text-slate-600">Purchases are available on iPhone. Your active plan works across devices.</Text>
+        {!isMobileStore ? <Text className="text-slate-600">Purchases are available on mobile devices. Your active plan works across devices.</Text>
           : <Pressable disabled={busy} className="py-4" onPress={() => run(async () => {
-              await recover();
+              await recover(true);
               await refresh();
               if (store && ready) setPrices(await store.prices(plans.map(([tier]) => product(tier))));
               Alert.alert('Listings refreshed', 'Your account and available purchases have been checked.');

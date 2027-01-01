@@ -27,3 +27,4 @@ google-services.json
 *.p8
 *firebase-adminsdk*.json
 !modules/listing-store/ios/
+!modules/listing-store/android/
