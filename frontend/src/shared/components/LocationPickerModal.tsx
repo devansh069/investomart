@@ -56,7 +56,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         }
       })
       .catch(() => {
-        // Keep existing list on temporary network failure
       })
       .finally(() => {
         if (!cancelled) {
