@@ -1,7 +1,7 @@
 import './global.css';
 import { useBuilderPush } from './src/core/useBuilderPush';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Keyboard, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, AppState, Image, Keyboard, Text, TouchableOpacity, View } from 'react-native';
 import { LockKeyhole } from 'lucide-react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -35,7 +35,7 @@ import {
   submitInquiry, mapInquiry, type ApiInquiry,
   toggleFavorite,
   updateInquiryStatus,
-  updateMyProfile,
+  updateMyProfile, uploadProfilePhoto,
   updateProviderListingStatus,
   type ProviderListingStatusAction,
   type ProfileUpdate,
@@ -70,6 +70,13 @@ export default function App() {
 
   // App state
   const [session, setSession] = useState<StoredSession | null>(null);
+  const avatar = session?.account.avatar_url;
+  const cover = session?.account.cover_url;
+  useEffect(() => {
+    for (const uri of [avatar, cover]) {
+      if (uri?.startsWith('https://')) void Image.prefetch(uri).catch(() => {});
+    }
+  }, [avatar, cover]);
   useEffect(() => {
     if (!session?.accessToken) return;
     syncLocationPermission();
@@ -548,7 +555,11 @@ export default function App() {
 
   const saveProfile = async (updates: ProfileUpdate) => {
     if (!session) throw new Error('Please log in first.');
-    const account = await updateMyProfile(session.accessToken, updates);
+    await applyAccount(await updateMyProfile(session.accessToken, updates));
+  };
+
+  const applyAccount = async (account: StoredSession['account']) => {
+    if (!session) return;
     if (activeToken.current !== session.accessToken) return;
     const updated = { ...session, account };
     await saveSession(updated);
@@ -637,9 +648,11 @@ export default function App() {
   // Render main screen content based on user role and active tab
   const renderProfile = () => (
     <ProfileScreen
+      token={session?.accessToken}
       account={session?.account}
       onRequestCode={session ? phone => requestPhoneChangeOtp(session.accessToken, phone) : undefined}
       onSave={session ? saveProfile : undefined}
+      onPhoto={session ? async (kind, uri) => applyAccount(await uploadProfilePhoto(session.accessToken, kind, uri)) : undefined}
       onLogin={openGuestLogin}
       onOpenAdmin={openAdminPanel}
       onLogout={() => { void handleLogout(); }}

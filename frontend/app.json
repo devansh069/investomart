@@ -60,7 +60,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow InvestorMart to access photos so you can add property images.",
+          "photosPermission": "Allow InvestorMart to access photos to choose profile, cover and property images.",
           "cameraPermission": "Allow InvestorMart to use your camera so you can photograph a property.",
           "microphonePermission": false
         }

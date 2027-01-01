@@ -21,7 +21,7 @@ export function PropertyPhoto(props: Props) {
 function PhotoAttempt({ source, onLoad, onError, ...props }: Props) {
   const [urls] = useState(() => candidates(source.uri));
   const [index, setIndex] = useState(0);
-  return <Image {...props} source={{ uri: urls[index] }}
+  return <Image fadeDuration={0} resizeMethod="resize" {...props} source={{ uri: urls[index], cache: 'force-cache' }}
     onLoad={event => {
       if (index > 0) successful.set(source.uri, urls[index]);
       onLoad?.(event);

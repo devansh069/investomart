@@ -126,6 +126,23 @@ class InquiryController extends ApiController
             ->orWhereNotNull('message')->orWhereNotNull('metadata->last_sender'));
     }
 
+    public function queries(Request $request): JsonResponse
+    {
+        $items = Inquiry::where('client_account_id', $request->user()->id)
+            ->where(fn ($q) => $q->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'))
+            ->latest()->get();
+
+        return $this->success(['queries' => $items->map(fn (Inquiry $item) => [
+            'id' => $item->id,
+            'property' => $item->metadata['property_title'] ?? 'Property #'.$item->listing_id,
+            'purpose' => $item->metadata['purpose'] ?? ($item->channel === 'call' ? 'callback' : 'enquiry'),
+            'message' => $item->message,
+            'visit' => $item->metadata['visit_date'] ?? null,
+            'status' => $item->visit_confirmed_at ? 'Visit confirmed' : ($item->status === 'new' ? 'Sent' : ucfirst(str_replace('_', ' ', $item->status))),
+            'created' => $item->created_at->toIso8601String(),
+        ])]);
+    }
+
     public function mine(Request $request, CatalogueService $catalogue): JsonResponse
     {
         $items = $this->withPreview()->where('client_account_id', $request->user()->id)->where('metadata->purpose', 'message')

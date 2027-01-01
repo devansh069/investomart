@@ -5,7 +5,29 @@ import { View, Text, FlatList, TouchableOpacity, Alert, useWindowDimensions } fr
 import { Property, Inquiry } from '../../../types';
 import type { ProviderListingStatusAction } from '../../../core/api/investormart';
 import { PlanArtwork } from './PlanArtwork';
-import { ClipboardList, ChartPie, Gift, ArrowRight, Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
+import Svg, { Defs, Ellipse, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { ClipboardList, ChartPie, House, UsersRound, ChartNoAxesColumnIncreasing, MessageCircleQuestion, ArrowUp, Gift, ArrowRight, Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
+
+function DashboardBackdrop() {
+  return (
+    <View pointerEvents="none" style={{position: 'absolute', top: 0, left: 0, right: 0, height: 390}}>
+      <Svg width="100%" height="100%" viewBox="0 0 400 390" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="lavender" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop stopColor="#dfddff" />
+            <Stop offset=".3" stopColor="#f6f5ff" />
+            <Stop offset=".65" stopColor="#eeedff" />
+            <Stop offset="1" stopColor="#f8fafc" />
+          </LinearGradient>
+        </Defs>
+        <Rect width="400" height="390" fill="url(#lavender)" />
+        <Ellipse cx="374" cy="-58" rx="139" ry="137" fill="#c9c4ff" opacity=".38" />
+        <Ellipse cx="388" cy="-58" rx="107" ry="108" fill="#ada3ff" opacity=".38" />
+        <Ellipse cx="394" cy="-48" rx="62" ry="70" fill="#8675ff" opacity=".48" />
+      </Svg>
+    </View>
+  );
+}
 
 interface BuilderDashboardProps {
   bell: React.ReactNode;
@@ -37,14 +59,16 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   const pausedListings = properties.filter((p) => p.status === 'PAUSED' || p.status === 'EXPIRED' || p.status === 'PLAN_HOLD').length;
   const totalInquiries = inquiries.filter(i => i.purpose !== 'message').length;
   const { width, fontScale } = useWindowDimensions();
-  const compact = width / fontScale < 385;
+  const compact = width / fontScale < 350;
+  const wide = width / fontScale >= 520;
+  const stacked = width / fontScale < 285;
   const rentals = properties.filter(p => p.listingType === 'Rent');
   const rented = rentals.filter(p => p.status === 'RENTED').length;
   const leads = inquiries.filter(i => i.purpose !== 'message' && i.status === 'NEW').length;
   const metrics = [
-    {label:'Total listed', value:totalListings, caption:activeListings + ' active', Icon:ClipboardList, accent:false},
-    {label:'Inquiries', value:totalInquiries, caption:leads + ' new', Icon:MessageSquare, accent:false},
-    {label:'Occupancy', value: rentals.length ? Math.round(rented * 100 / rentals.length) + '%' : '—', caption:rented + ' rented', Icon:ChartPie, accent:true},
+    { label: 'Total Listed', value: totalListings, caption: activeListings + ' Active', Icon: ClipboardList, Art: House },
+    { label: 'Inquiries', value: totalInquiries, caption: leads + (wide ? ' to follow up' : ' new'), Icon: MessageCircleQuestion, Art: UsersRound },
+    { label: 'Occupancy', value: rentals.length ? Math.round(rented * 100 / rentals.length) + '%' : '—', caption: rented + ' rented', Icon: ChartPie, Art: ChartNoAxesColumnIncreasing },
   ];
   const availableSlots = Math.max(0, listingCapacity - activeListings);
   const listingAction = (property: Property): { label: string; action: ProviderListingStatusAction; message: string } | null => {
@@ -61,8 +85,10 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   };
 
   return (
-    <FlatList
-      className="flex-1 bg-slate-50 px-4 pt-4"
+    <View className="flex-1 bg-slate-50">
+      <DashboardBackdrop />
+      <FlatList
+      contentContainerStyle={{paddingHorizontal: 14, paddingTop: 18}}
       showsVerticalScrollIndicator={false}
       data={properties}
       keyExtractor={(item) => item.id}
@@ -73,28 +99,46 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
         <>
           <View className="flex-row items-center mb-5">
             <View className="flex-1 mr-2">
-              <Text adjustsFontSizeToFit numberOfLines={1} className="text-xl font-black tracking-tight text-navy-900">Builder Dashboard</Text>
-              <Text numberOfLines={1} className="text-sm font-medium text-slate-500 mt-1">{builderName}</Text>
+              <Text adjustsFontSizeToFit numberOfLines={1} className="text-[21px] font-black tracking-tight text-[#141139]">Builder Dashboard</Text>
+              <Text numberOfLines={1} className="text-sm font-medium text-slate-500 mt-1">{builderName} 👋</Text>
             </View>
             {bell}
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add Property"
               onPress={onOpenAddModal} activeOpacity={0.85}
-              className="ml-2 bg-navy-900 h-11 px-3 rounded-full flex-row items-center">
+              className="ml-2 bg-black h-11 px-3 rounded-full flex-row items-center">
               <Plus size={18} color="#ffffff" />
               {!compact && <Text className="text-white text-xs font-bold ml-1">Add Property</Text>}
             </TouchableOpacity>
           </View>
 
-          <View className="flex-row gap-2 mb-4">
-            {metrics.map(({ label, value, caption, Icon, accent }) => (
-              <View key={label} className="flex-1 bg-white border border-slate-200 rounded-2xl px-2.5 py-3 shadow-xs">
-                <View className="w-8 h-8 items-center justify-center rounded-xl bg-emerald-50">
-                  <Icon size={18} color="#047857" strokeWidth={2.2}/>
+          <View style={{flexDirection: stacked ? 'column' : 'row', gap: wide ? 12 : 7, marginBottom: 20}}>
+            {metrics.map(({ label, value, caption, Icon, Art }) => (
+              <View key={label} style={{
+                flex: stacked ? undefined : 1, padding: wide ? 14 : 10,
+                backgroundColor: '#fefeff', borderRadius: wide ? 22 : 17,
+                borderWidth: 1, borderColor: '#e7e5fa',
+                shadowColor: '#4934c8', shadowOffset: {width: 0, height: 6},
+                shadowRadius: 10, shadowOpacity: 0.09, elevation: 3,
+              }}>
+                <View pointerEvents="none" style={{position:'absolute', right: 4, bottom: 10}}>
+                  <Art size={wide ? 48 : 35} color="#eeecff" fill={Art === ChartNoAxesColumnIncreasing ? 'none' : '#eeecff'} strokeWidth={3}/>
                 </View>
-                <Text className="text-xs font-semibold text-slate-600 mt-2">{label}</Text>
-                <Text className={'text-2xl font-black my-1 ' + (accent ? 'text-emerald-700' : 'text-navy-900')}>{value}</Text>
-                <View className="self-start rounded-lg px-1.5 py-1 bg-slate-100">
-                  <Text className="text-[10px] font-semibold text-slate-600">{caption}</Text>
+                <View style={{flexDirection: wide || stacked ? 'row' : 'column', gap: 7}}>
+                  <View style={{width: wide ? 36 : 30, height: wide ? 36 : 30, borderRadius: 10,
+                    backgroundColor: '#e3dfff', alignItems: 'center', justifyContent: 'center'}}>
+                    <Icon size={wide ? 22 : 18} color="#421ed0" strokeWidth={2.5}/>
+                  </View>
+                  <View style={{flexShrink: 1}}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={{fontSize: wide ? 14 : 12, fontWeight: '600', color: '#555579'}}>{label}</Text>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={{fontSize: wide ? 32 : 26, fontWeight:'900',
+                      color: Icon === ChartPie ? '#087853' : '#131039', marginVertical: 3}}>{value}</Text>
+                  </View>
+                </View>
+                <View style={{alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', borderRadius: 18,
+                  backgroundColor: Icon === MessageCircleQuestion ? '#e8e3ff' : '#daf8ef', paddingHorizontal: 7, paddingVertical: 4, marginTop: 3}}>
+                  {Icon === ClipboardList && <ArrowUp size={12} color="#087853" strokeWidth={3}/>}
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={{flexShrink: 1, fontSize: wide ? 12 : 10,
+                    fontWeight: '700', color: Icon === MessageCircleQuestion ? '#4022af' : '#087853'}}>{caption}</Text>
                 </View>
               </View>
             ))}
@@ -241,6 +285,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
         </View>
       )}
       ListFooterComponent={<View className="h-10" />}
-    />
+      />
+    </View>
   );
 };

@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -143,6 +144,45 @@ class AuthController extends ApiController
         return $this->success(['access_token' => $token, 'expires_at' => $expiresAt->toIso8601String(), 'token_type' => 'Bearer', 'account' => $this->account($account)]);
     }
 
+    public function photo(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'kind' => ['required', 'in:avatar,cover'],
+            'image' => ['required', 'file', 'image', 'max:10240', 'dimensions:min_width=1,min_height=1', 'mimetypes:image/jpeg,image/png,image/webp'],
+        ]);
+        $file = $data['image'];
+        $folder = 'profile_folder/'.$data['kind'].'s';
+        $name = Str::uuid().'.'.$file->extension();
+        $key = $folder.'/'.$name;
+        $column = $data['kind'].'_url';
+        $base = rtrim(config('investormart.legacy_media_base_url'), '/');
+        $url = $base.'/'.$key;
+        $uploaded = false;
+        try {
+            $backup = Storage::disk('local')->putFileAs($folder, $file, $name);
+            if (!$backup) {
+                throw new \RuntimeException('Profile backup failed.');
+            }
+            $uploaded = Storage::disk('s3')->putFileAs($folder, $file, $name, [
+                'visibility' => 'public', 'ContentType' => $file->getMimeType(),
+            ]);
+            if (!$uploaded) {
+                throw new \RuntimeException('Profile upload failed.');
+            }
+            $account = $request->user();
+            $account->forceFill([$column => $url])->saveOrFail();
+        } catch (\Throwable $e) {
+            report($e);
+            rescue(fn () => Storage::disk('local')->delete($key));
+            if ($uploaded) {
+                rescue(fn () => Storage::disk('s3')->delete($key));
+            }
+            return $this->failure('Could not save your photo. Please try again.', 'PHOTO_UPLOAD_FAILED', 503);
+        }
+
+        return $this->success(['account' => $this->account($account->refresh())]);
+    }
+
     public function me(Request $request): JsonResponse
     {
         $token = $request->user()->currentAccessToken();
@@ -246,7 +286,7 @@ class AuthController extends ApiController
             'inquiries_count' => Inquiry::query()->where('client_account_id', $account->id)
                 ->where(fn ($query) => $query->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'))
                 ->count(),
-            'company_name' => $account->company_name, 'avatar_url' => $account->avatar_url,
+            'company_name' => $account->company_name, 'avatar_url' => $account->avatar_url, 'cover_url' => $account->cover_url,
             'preferred_city' => $account->preferred_city,
             'location_prompted' => $account->location_prompted_at !== null || filled($account->preferred_city),
             'profile' => $account->profile ?? [], 'is_admin' => $account->isAdmin(),

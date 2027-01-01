@@ -55,6 +55,7 @@ Route::prefix('v1')->group(function (): void {
     Route::prefix('local-review')->middleware(\App\Http\Middleware\LocalPropertyReview::class)->group($propertyReviews);
 
     Route::middleware('auth:sanctum')->group(function () use ($propertyReviews): void {
+        Route::post('/me/photo', [AuthController::class, 'photo'])->middleware('throttle:12,1');
         Route::get('/me', [AuthController::class, 'me']);
         Route::put('/me/location-permission', [AuthController::class, 'updateLocationPermission']);
         Route::post('/me/phone/otp', [AuthController::class, 'requestOtp'])
@@ -69,6 +70,7 @@ Route::prefix('v1')->group(function (): void {
         Route::match(['put', 'delete'], '/me/push-device', [PushDeviceController::class, 'sync'])->middleware('account.role:client,builder,owner,broker');
         Route::post('/conversations', [InquiryController::class, 'open'])->middleware('throttle:60,1');
         Route::get('/conversations/{id}', [InquiryController::class, 'show'])->whereUuid('id');
+        Route::get('/me/queries', [InquiryController::class, 'queries']);
         Route::get('/me/inquiries', [InquiryController::class, 'mine']);
         Route::get('/inquiries/{id}/messages', [InquiryController::class, 'messages'])->whereUuid('id');
         Route::post('/inquiries/{id}/messages', [InquiryController::class, 'send'])->whereUuid('id')->middleware('throttle:60,1');

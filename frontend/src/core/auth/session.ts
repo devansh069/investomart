@@ -13,6 +13,7 @@ export interface StoredSession {
     name?: string | null;
     profile?: Record<string, unknown>;
     avatar_url?: string | null;
+    cover_url?: string | null;
     inquiries_count?: number;
     email?: string | null;
     role: 'client' | 'builder' | 'owner' | 'broker' | 'admin';

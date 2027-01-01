@@ -34,6 +34,7 @@ export interface ListingProvider {
   company?: string | null;
   bio?: string | null;
   logo_url?: string | null;
+  cover_url?: string | null;
   phone?: string | null;
   email?: string | null;
   contacts?: Record<string, string>;

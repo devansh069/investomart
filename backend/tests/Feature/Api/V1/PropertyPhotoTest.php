@@ -21,6 +21,46 @@ class PropertyPhotoTest extends TestCase
         ));
     }
 
+    public function test_profile_photos_are_saved_independently_for_each_account(): void
+    {
+        $s3 = Storage::fake('s3');
+        $backup = Storage::fake('local');
+        $url = '/api/v1/me/photo';
+        $this->postJson($url)->assertUnauthorized();
+        $client = Account::create(['phone' => '9876543210', 'role' => 'client']);
+        $builder = Account::create(['phone' => '9876543211', 'role' => 'builder']);
+        foreach ([$client, $builder] as $account) {
+            Sanctum::actingAs($account);
+            $this->postJson($url, ['kind' => 'avatar', 'image' => UploadedFile::fake()->createWithContent('fake.png', 'bad')])->assertUnprocessable();
+            foreach (['avatar', 'cover', 'avatar'] as $kind) {
+                $previous = $account->{$kind.'_url'};
+                $result = $this->postJson($url, ['kind' => $kind, 'image' => $this->photo(), 'account_id' => $builder->id])->assertOk();
+                $photo = $result->json('data.account.'.$kind.'_url');
+                $this->assertNotSame($previous, $photo);
+                $key = ltrim(parse_url($photo, PHP_URL_PATH), '/');
+                $this->assertStringStartsWith('profile_folder/'.$kind.'s/', $key);
+                $s3->assertExists($key);
+                $backup->assertExists($key);
+                $this->assertSame($photo, $account->fresh()->{$kind.'_url'});
+            }
+        }
+        $this->assertNotSame($client->fresh()->avatar_url, $builder->fresh()->avatar_url);
+        $this->assertNotSame($client->fresh()->cover_url, $builder->fresh()->cover_url);
+    }
+
+    public function test_failed_profile_upload_preserves_existing_photo(): void
+    {
+        $backup = Storage::fake('local');
+        Storage::shouldReceive('disk')->with('local')->andReturn($backup);
+        Storage::shouldReceive('disk')->with('s3')->andReturnSelf();
+        Storage::shouldReceive('putFileAs')->once()->andReturn(false);
+        $owner = Account::create(['phone' => '9876543210', 'role' => 'client', 'cover_url' => 'https://example.org/old.jpg']);
+        Sanctum::actingAs($owner);
+        $this->postJson('/api/v1/me/photo', ['kind' => 'cover', 'image' => $this->photo()])->assertStatus(503);
+        $this->assertSame('https://example.org/old.jpg', $owner->fresh()->cover_url);
+        $this->assertEmpty($backup->allFiles('profile_folder'));
+    }
+
     public function test_mobile_upload_saves_public_object_and_backup_and_returns_only_the_filename(): void
     {
         $s3 = Storage::fake('s3');

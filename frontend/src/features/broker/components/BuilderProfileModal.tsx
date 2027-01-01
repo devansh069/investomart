@@ -86,7 +86,11 @@ export function BuilderProfileModal({ provider, projects, favoriteIds, onToggleF
           ListHeaderComponent={
             <View className="py-5">
               <View className="items-center">
-                <ProviderLogo url={provider.logo_url} size={76} />
+                <Image source={provider.cover_url ? {uri:provider.cover_url} : require('../../../../assets/broker-role-building.jpg')}
+                  className="w-full h-32 rounded-2xl bg-slate-100" resizeMode="cover"/>
+                <View className="-mt-10 bg-white p-1 rounded-full">
+                  <ProviderLogo url={provider.logo_url} size={76} />
+                </View>
                 <Text className="text-xl text-center font-bold text-slate-950 mt-3">{provider.name}</Text>
                 <Text className="text-sm text-center text-slate-500 mt-1">{provider.tagline || provider.company || provider.type || 'Property provider'}</Text>
               </View>

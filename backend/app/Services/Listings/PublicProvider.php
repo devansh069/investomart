@@ -41,7 +41,7 @@ final class PublicProvider
         $company = self::text($account?->company_name ?: ($legacy->company_name ?? null));
         $name = self::text($account?->name ?: ($legacy->name ?? null));
         $bio = $profile['bio'] ?? $profile['about'] ?? $profile['description'] ?? $legacy->description ?? null;
-        $logo = $profile['logo_url'] ?? $account?->avatar_url;
+        $logo = $account?->avatar_url ?? $profile['logo_url'] ?? null;
         $contacts = [
             'WhatsApp' => $profile['whatsapp'] ?? null,
             'Website' => $profile['website'] ?? $profile['website_url'] ?? null,
@@ -63,6 +63,7 @@ final class PublicProvider
             'type' => $type,
             'tagline' => is_string($profile['tagline'] ?? null) ? self::text($profile['tagline']) : null,
             'bio' => is_string($bio) ? self::text($bio) : null,
+            'cover_url' => $account?->isProvider() ? $account->cover_url : null,
             'logo_url' => is_string($logo) && str_starts_with($logo, 'https://') ? $logo : null,
             'phone' => self::mask($account?->phone ?: ($legacy->mobile_number ?? null)),
             'email' => self::mask($account?->email ?: ($legacy->email ?? null)),

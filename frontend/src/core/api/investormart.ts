@@ -1,3 +1,4 @@
+import { Image } from 'react-native';
 import { File } from 'expo-file-system';
 import { apiRequest } from './client';
 import type { ApiEnvelope } from './types';
@@ -66,6 +67,7 @@ type ApiAccount = StoredSession['account'] & {
   country_code: string;
   profile: Record<string, unknown>;
   avatar_url?: string | null;
+  cover_url?: string | null;
 };
 
 export interface ProfileUpdate {
@@ -233,6 +235,12 @@ export async function fetchListings(query = ''): Promise<Property[]> {
     params.set('page', String(page));
 
     const response = await apiRequest<ApiListing[]>(`listings?${params.toString()}`);
+    // Warm only the first few cards while the remaining pages load.
+    if (page === 1) {
+      for (const uri of new Set(response.data.slice(0, 4).map(item => item.image_url))) {
+        if (uri?.startsWith('https://')) void Image.prefetch(uri).catch(() => {});
+      }
+    }
     all.push(...response.data);
 
     const pagination = response.meta?.pagination as
@@ -313,12 +321,24 @@ export type PropertyUploadInput = {
   sizeBytes: number;
 };
 
-export async function uploadLegacyPropertyImage(token: string, image: PropertyUploadInput): Promise<string> {
+function photoForm(uri: string) {
   const body = new FormData();
-  const file = new File(image.uri);
+  const file = new File(uri);
   if (!file.exists || !file.size) throw new Error('This photo is unavailable. Please select it again.');
   if (file.size > 10 * 1024 * 1024) throw new Error('Choose a photo of 10 MB or less.');
   body.append('image', file);
+  return body;
+}
+
+export async function uploadProfilePhoto(accessToken: string, kind: 'avatar' | 'cover', uri: string) {
+  const body = photoForm(uri);
+  body.append('kind', kind);
+  const response = await apiRequest<{ account: ApiAccount }>('me/photo', { method: 'POST', accessToken, body });
+  return response.data.account;
+}
+
+export async function uploadLegacyPropertyImage(token: string, image: PropertyUploadInput): Promise<string> {
+  const body = photoForm(image.uri);
   const response = await apiRequest<{ filename: string }>('provider/property-media', {
     method: 'POST', accessToken: token, body,
   });

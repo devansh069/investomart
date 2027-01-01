@@ -14,6 +14,21 @@ class CustomerProfileTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_query_history_is_private_and_excludes_chats(): void
+    {
+        $url = '/api/v1/me/queries';
+        $this->getJson($url)->assertUnauthorized();
+        $client = Account::create(['phone' => '9000000001', 'role' => 'client']);
+        foreach (['enquiry', 'visit', 'callback', 'message'] as $purpose) {
+            Inquiry::create(['client_account_id' => $client->id, 'listing_id' => '4', 'listing_source' => 'legacy_property',
+                'metadata' => ['purpose' => $purpose, 'property_title' => 'Test home']]);
+        }
+        Sanctum::actingAs($client);
+        $this->getJson($url)->assertOk()->assertJsonCount(3, 'data.queries')->assertJsonMissing(['purpose' => 'message']);
+        Sanctum::actingAs(Account::create(['phone' => '9000000002', 'role' => 'client']));
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data.queries');
+    }
+
     public function test_guests_cannot_contact_providers_or_edit_details(): void
     {
         $this->patchJson('/api/v1/me', ['name' => 'Guest'])->assertUnauthorized();

@@ -10,10 +10,11 @@ import {
   Keyboard,
   StatusBar,
   Platform,
-  KeyboardAvoidingView,
+  KeyboardAvoidingView, Modal,
   Alert,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PolicyPage, type Policy } from '../../../shared/components/PolicyPage';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowRight,
   ShieldCheck,
@@ -52,6 +53,8 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
   onSkip,
 }) => {
   const insets = useSafeAreaInsets();
+  const [policy, setPolicy] = useState<Policy | null>(null);
+  const showPolicy = (title: Policy) => { Keyboard.dismiss(); setPolicy(title); };
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 44);
   const bottomInset = Math.max(insets.bottom, 14);
 
@@ -192,6 +195,11 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
       className="flex-1 bg-slate-900"
     >
       <StatusBar barStyle="dark-content" />
+      {policy && <Modal animationType="slide" onRequestClose={()=>setPolicy(null)}>
+        <SafeAreaView className="flex-1 bg-white">
+          <PolicyPage title={policy} back={()=>setPolicy(null)}/>
+        </SafeAreaView>
+      </Modal>}
 
       <TouchableWithoutFeedback
         onPress={Keyboard.dismiss}
@@ -535,11 +543,11 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
 
         {/* Terms & Conditions Footer */}
         <View className="mt-2.5 items-center">
-          <Text className="text-[9px] text-slate-400 text-center leading-relaxed">
+          <Text className="text-[11px] text-slate-500 text-center leading-relaxed">
             By continuing, you agree to our{' '}
-            <Text className="text-emerald-600 font-semibold underline">Terms & Conditions</Text>
+            <Text accessibilityRole="link" onPress={()=>showPolicy('Terms & Conditions')} className="text-emerald-700 font-semibold underline">Terms & Conditions</Text>
             {' '}and{' '}
-            <Text className="text-emerald-600 font-semibold underline">Privacy Policy</Text>.
+            <Text accessibilityRole="link" onPress={()=>showPolicy('Privacy Policy')} className="text-emerald-700 font-semibold underline">Privacy Policy</Text>.
           </Text>
         </View>
       </View>
