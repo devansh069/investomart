@@ -1,12 +1,14 @@
 import './global.css';
+import { useBuilderPush } from './src/core/useBuilderPush';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, AppState, Keyboard, Text, TouchableOpacity, View } from 'react-native';
 import { LockKeyhole } from 'lucide-react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BrandLogo } from './src/shared/components/BrandLogo';
 
-import { onUnauthorized } from './src/core/api/client';
+import { NotificationBell, NotificationCenter, type AppAlert } from './src/shared/components/NotificationCenter';
+import { apiRequest, onUnauthorized } from './src/core/api/client';
 import { readGuestFavorites, saveGuestFavorites } from './src/core/auth/guestFavorites';
 import { User, Property, Inquiry, FilterState } from './src/types';
 import {
@@ -23,14 +25,14 @@ import {
   fetchListingDraft,
   fetchCities,
   fetchFavorites,
-  fetchInquiryCount,
   requestPhoneChangeOtp,
   fetchListings,
-  fetchProviderDashboard,
+  fetchProviderDashboard, changeVisibility, type ListingCapacity,
   fetchProviderInquiries,
   logout,
   mapAccount,
-  submitInquiry,
+  fetchInquiryCount,
+  submitInquiry, mapInquiry, type ApiInquiry,
   toggleFavorite,
   updateInquiryStatus,
   updateMyProfile,
@@ -45,6 +47,7 @@ import { CustomerHome } from './src/features/discovery/components/CustomerHome';
 import { PropertyDetailModal } from './src/features/discovery/components/PropertyDetailModal';
 import { FilterModal } from './src/features/discovery/components/FilterModal';
 import { AddPropertyModal, type PropertyListingDraft, type ListingEditDraft } from './src/features/broker/components/AddPropertyModal';
+import { ListingManager } from './src/features/broker/components/ListingManager';
 import { BuilderDashboard } from './src/features/broker/components/BuilderDashboard';
 import { BuilderPropertiesScreen } from './src/features/broker/components/BuilderPropertiesScreen';
 import { InquiriesScreen } from './src/features/broker/components/InquiriesScreen';
@@ -79,7 +82,9 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User>(guestUser);
   const [properties, setProperties] = useState<Property[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
-  const [listingCapacity, setListingCapacity] = useState(10);
+  const [capacity, setListingCapacity] = useState<ListingCapacity>();
+  const [preferred, setPreferred] = useState<string>();
+  const [manager, setManager] = useState<'plans' | 'listings' | null>(null);
 
   // Active navigation tabs
   const [activeCustomerTab, setActiveCustomerTab] = useState<CustomerTabKey>('home');
@@ -96,19 +101,24 @@ export default function App() {
   const [cities, setCities] = useState<string[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [adminPanelVisible, setAdminPanelVisible] = useState(false);
-  const [builderActiveChatInquiry, setBuilderActiveChatInquiry] = useState<Inquiry | null>(null);
+  const [activeChat, setActiveChat] = useState<Inquiry | null>(null);
+  const [chatKeyboardOpen, setChatKeyboardOpen] = useState(false);
+  useEffect(() => {
+    if (!activeChat) {
+      setChatKeyboardOpen(false);
+      return;
+    }
+    setChatKeyboardOpen(Keyboard.isVisible());
+    const show = Keyboard.addListener('keyboardDidShow', () => setChatKeyboardOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setChatKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, [activeChat]);
   const pendingFavorites = useRef(new Set<string>());
   const activeToken = useRef<string | null>(null);
   const guestLogin = useRef(false);
-  const [customerEnquiries, setCustomerEnquiries] = useState<number | null>(null);
-  useEffect(() => {
-    if (!session || currentUser.role !== 'customer' || activeCustomerTab !== 'profile') return;
-    let cancelled = false;
-    void fetchInquiryCount(session.accessToken).then(count => {
-      if (!cancelled) setCustomerEnquiries(count);
-    }).catch(() => { /* Keep the last known count when offline. */ });
-    return () => { cancelled = true; };
-  }, [activeCustomerTab, currentUser.role, session?.accessToken, inquiries.length]);
+  const [alerts, setAlerts] = useState<AppAlert[]>([]);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [selectedInquiry, setSelectedInquiry] = useState<string>();
 
   const hasRequestedInitialLocation = useRef(false);
 
@@ -199,15 +209,21 @@ export default function App() {
     hasRequestedInitialLocation.current = false;
     setSession(null);
     setCurrentUser(guestUser);
-    setCustomerEnquiries(null);
+    setMade(undefined);
+    setActiveChat(null);
+    setAlerts([]);
+    setAlertsOpen(false);
+    setSelectedInquiry(undefined);
     guestLogin.current = false;
     setFavoriteSearch('');
     setFavoriteIds([]);
     setInquiries([]);
     setProperties([]);
+    setListingCapacity(undefined);
+    setManager(null);
+    setPreferred(undefined);
     setFilters(defaultFilters);
     setDetailProperty(null);
-    setBuilderActiveChatInquiry(null);
     setAdminPanelVisible(false);
     setFilterModalVisible(false);
     setEditingDraft(undefined);
@@ -246,12 +262,19 @@ export default function App() {
     activeToken.current = token;
     pendingFavorites.current = new Set();
     setFavoriteIds([]);
-    setCustomerEnquiries(null);
+    setMade(undefined);
+    setActiveChat(null);
+    setAlerts([]);
+    setAlertsOpen(false);
+    setSelectedInquiry(undefined);
     guestLogin.current = false;
     setFavoriteSearch('');
     setDetailProperty(null);
     setInquiries([]);
     setProperties([]);
+    setListingCapacity(undefined);
+    setManager(null);
+    setPreferred(undefined);
     hasRequestedInitialLocation.current = false;
   }, []);
 
@@ -266,7 +289,7 @@ export default function App() {
       setFavoriteIds(favorites.map(property => property.id));
       setProperties(dashboard.listings);
       setInquiries(providerInquiries);
-      setListingCapacity(dashboard.capacity.total);
+      setListingCapacity(dashboard.capacity);
     } else {
       const [catalogue, favorites] = await Promise.all([fetchListings(), fetchFavorites(activeSession.accessToken)]);
       if (activeToken.current !== activeSession.accessToken) return;
@@ -310,18 +333,129 @@ export default function App() {
     const dashboard = await fetchProviderDashboard(session.accessToken);
     if (activeToken.current === session.accessToken) {
       setProperties(dashboard.listings);
-      setListingCapacity(dashboard.capacity.total);
+      setListingCapacity(dashboard.capacity);
     }
   }, [session, currentUser.role]);
 
   useEffect(() => {
     const refresh = () => refreshBuilder().catch(() => {});
-    if (activeBuilderTab === 'listings') void refresh();
+    if (activeBuilderTab === 'listings' || activeBuilderTab === 'home' || manager) void refresh();
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') void refresh();
     });
     return () => listener.remove();
-  }, [activeBuilderTab, refreshBuilder]);
+  }, [activeBuilderTab, refreshBuilder, manager]);
+
+  useEffect(() => {
+    if (!capacity) return;
+    const dates = [capacity.expires_at, ...properties.filter(p => p.status === 'ACTIVE').map(p => p.slotEnd)];
+    const next = Math.min(...dates.map(d => d ? Date.parse(d) : Infinity).filter(d => d > Date.now()));
+    if (!Number.isFinite(next)) return;
+    const timer = setInterval(() => {
+      if (Date.now() >= next) refreshBuilder().catch(() => {});
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [capacity, properties, refreshBuilder]);
+
+  const token = session?.accessToken;
+  const [made, setMade] = useState<number>();
+  useEffect(() => {
+    if (!token || currentUser.role !== 'customer' || activeCustomerTab !== 'profile') return;
+    let active = true;
+    void fetchInquiryCount(token).then(count => {
+      if (active && activeToken.current === token) setMade(count);
+    }).catch(() => { /* Keep the last count while offline. */ });
+    return () => { active = false; };
+  }, [token, currentUser.role, activeCustomerTab]);
+  const refreshAlerts = useCallback(async () => {
+    if (!token) return;
+    const result = await apiRequest<{ alerts: AppAlert[] }>('me/alerts', { accessToken: token });
+    if (activeToken.current === token) setAlerts(result.data.alerts);
+  }, [token]);
+  const refreshInquiries = useCallback(async () => {
+    if (!token || currentUser.role !== 'builder') return;
+    const items = await fetchProviderInquiries(token);
+    if (activeToken.current === token) setInquiries(items);
+  }, [token, currentUser.role]);
+
+  useEffect(() => {
+    if (!token) return;
+    const reload = () => {
+      if (AppState.currentState !== 'active') return;
+      void refreshAlerts().catch(() => {});
+      if (activeBuilderTab === 'inquiries') void refreshInquiries().catch(() => {});
+    };
+    reload();
+    const timer = setInterval(reload, 30000);
+    const listener = AppState.addEventListener('change', reload);
+    return () => { clearInterval(timer); listener.remove(); };
+  }, [token, refreshAlerts, refreshInquiries, activeBuilderTab]);
+
+  const markRead = (id: string) => {
+    if (!token) return;
+    setAlerts(items => items.map(item => item.id === id ? { ...item, unread: false } : item));
+    void apiRequest('me/alerts/' + id, { method: 'PATCH', accessToken: token }).catch(() => {});
+  };
+
+  const openInquiry = (id?: string) => {
+    setActiveChat(null);
+    setSelectedInquiry(id);
+    setAlertsOpen(false);
+    setActiveBuilderTab('inquiries');
+    if (id) {
+      markRead(id);
+      void refreshInquiries().catch(() => {});
+    }
+  };
+
+  const openChat = async (target: { threadId: string } | { inquiry_id: string } | { listing_source: string; listing_id: string }) => {
+    if (!token) return;
+    try {
+      const result = 'threadId' in target
+        ? await apiRequest<{ inquiry: ApiInquiry }>('conversations/' + target.threadId, { accessToken: token })
+        : await apiRequest<{ inquiry: ApiInquiry }>('conversations', { method: 'POST', accessToken: token, body: target });
+      if (activeToken.current !== token) return;
+      const chat = mapInquiry(result.data.inquiry);
+      setAlertsOpen(false);
+      setDetailProperty(null);
+      setActiveChat(chat);
+      if (currentUser.role === 'builder') setActiveBuilderTab('inquiries');
+      else setActiveCustomerTab('messages');
+      markRead(chat.id);
+    } catch (error) {
+      Alert.alert('Unable to open conversation', error instanceof Error ? error.message : 'Please try again.');
+    }
+  };
+
+  const exitChat = () => {
+    setActiveChat(null);
+    void refreshInquiries().catch(() => {});
+    void refreshAlerts().catch(() => {});
+  };
+
+  useBuilderPush(session, (data, opened) => {
+    if (!session) return;
+    void refreshAlerts().catch(() => {});
+    if (opened) {
+      setDetailProperty(null);
+      setFilterModalVisible(false);
+      setAlertsOpen(false);
+    }
+    if (opened && data.event === 'message' && data.inquiryId) {
+      void openChat({ threadId: data.inquiryId });
+      return;
+    }
+    if (data.tab === 'notifications') {
+      if (opened) {
+        setAlertsOpen(true);
+        if (data.inquiryId) markRead(data.inquiryId);
+      }
+    } else if (data.tab === 'listings') {
+      if (opened) setActiveBuilderTab('listings');
+      void refreshBuilder().catch(() => {});
+    } else if (opened) openInquiry(data.inquiryId);
+    else void refreshInquiries().catch(() => {});
+  });
 
   const openAddProperty = () => {
     setEditingDraft(undefined);
@@ -369,6 +503,7 @@ export default function App() {
       // Provider deletion is a soft delete in the legacy database. It is no
       // longer returned by the provider API, so remove it from this device too.
       setProperties((current) => current.filter((item) => item.id !== id));
+      void refreshBuilder().catch(() => {});
     } catch {
       Alert.alert('Unable to delete property', 'Please try again. Your property has not been removed.');
     }
@@ -378,6 +513,16 @@ export default function App() {
     const property = properties.find((item) => item.id === id);
     if (!property || !session || property.readOnly) return;
     try {
+      if (action === 'paused' || property.delisted || property.status === 'EXPIRED' || property.status === 'PLAN_HOLD') {
+        if (action !== 'paused' && capacity && capacity.active >= capacity.total) {
+          setPreferred(id);
+          setManager('plans');
+          return;
+        }
+        await changeVisibility(session.accessToken, id, action === 'paused' ? 'delist' : 'list');
+        await refreshBuilder();
+        return;
+      }
       const listing = await updateProviderListingStatus(session.accessToken, property, action);
       setProperties((current) => current.map((item) => item.id === id ? listing : item));
       if (action === 'restore') {
@@ -416,19 +561,21 @@ export default function App() {
     const property = properties.find((item) => item.id === newInquiry.propertyId);
     if (!session) throw new Error('Please log in before sending an enquiry.');
     if (!property) throw new Error('This property is no longer available.');
-    const inquiry = await submitInquiry(session.accessToken, property, {
+    await submitInquiry(session.accessToken, property, {
       channel: 'form', name: newInquiry.customerName, phone: newInquiry.customerPhone,
       metadata: { purpose: newInquiry.purpose, visit_date: newInquiry.visitDate },
       email: newInquiry.customerEmail, message: newInquiry.message, move_in_date: newInquiry.moveInDate,
     });
-    if (activeToken.current !== session.accessToken) return;
-    setInquiries((current) => [inquiry, ...current]);
+    if (activeToken.current === session.accessToken && newInquiry.purpose !== 'message') {
+      setMade(count => (count ?? session.account.inquiries_count ?? 0) + 1);
+    }
   };
 
-  const handleMarkContacted = async (id: string) => {
+  const handleInquiryUpdate = async (id: string, status: 'accepted' | 'contacted') => {
     if (!session) return;
-    await updateInquiryStatus(session.accessToken, id, 'contacted');
-    setInquiries((current) => current.map((inq) => (inq.id === id ? { ...inq, status: 'CONTACTED' } : inq)));
+    await updateInquiryStatus(session.accessToken, id, status);
+    if (activeToken.current !== session.accessToken) return;
+    setInquiries(items => items.map(i => i.id === id ? { ...i, status: status === 'accepted' ? 'ACCEPTED' : 'CONTACTED' } : i));
   };
 
   const handleFavorite = useCallback(async (propertyId: string) => {
@@ -497,18 +644,24 @@ export default function App() {
       onOpenAdmin={openAdminPanel}
       onLogout={() => { void handleLogout(); }}
       saved={favoriteIds.length}
-      enquiries={currentUser.role === 'builder' ? inquiries.length : customerEnquiries ?? session?.account.inquiries_count ?? inquiries.length}
+      enquiries={currentUser.role === 'builder' ? inquiries.filter(i => i.purpose !== 'message').length : session ? made ?? session.account.inquiries_count ?? 0 : undefined}
       listings={currentUser.role === 'builder' ? properties.length : undefined}
       onOpenListings={() => setActiveBuilderTab('listings')}
     />
   );
+
+  const bell = <NotificationBell unread={alerts.some(item => item.unread)} onPress={() => {
+    if (!session) return promptForLogin();
+    setAlertsOpen(true);
+    void refreshAlerts().catch(() => {});
+  }} />;
 
   const renderScreenContent = () => {
     if (currentUser.role === 'customer') {
       switch (activeCustomerTab) {
         case 'home':
           return (
-            <CustomerHome
+            <CustomerHome bell={bell}
               properties={properties}
               onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
@@ -523,7 +676,7 @@ export default function App() {
           );
         case 'explore':
           return (
-            <CustomerHome
+            <CustomerHome bell={bell}
               properties={properties}
               onSelectProperty={setDetailProperty}
               onOpenFilter={() => setFilterModalVisible(true)}
@@ -539,7 +692,7 @@ export default function App() {
           );
         case 'favorites':
           return (
-            <CustomerHome
+            <CustomerHome bell={bell}
               properties={properties}
               onSelectProperty={setDetailProperty}
               filters={{ ...defaultFilters, searchQuery: favoriteSearch }}
@@ -565,8 +718,11 @@ export default function App() {
             );
           }
           return (
-            <MessagesScreen
+            <MessagesScreen accessToken={session?.accessToken}
               userRole="customer"
+              initialInquiry={activeChat}
+              onExitChat={exitChat}
+              onSelectChat={id => void openChat({ threadId: id })}
               properties={properties}
               onSelectProperty={(property) => setDetailProperty(property)}
             />
@@ -581,7 +737,7 @@ export default function App() {
       switch (activeBuilderTab) {
         case 'home':
           return (
-            <BuilderDashboard
+            <BuilderDashboard bell={bell}
               onEditProperty={handleEditProperty}
               properties={properties}
               inquiries={inquiries}
@@ -590,7 +746,8 @@ export default function App() {
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
               builderName={currentUser.companyName || currentUser.name}
-              listingCapacity={listingCapacity}
+              listingCapacity={capacity?.total ?? 10}
+              onManage={() => { setPreferred(undefined); setManager('listings'); }}
             />
           );
         case 'listings':
@@ -603,18 +760,17 @@ export default function App() {
               onSelectProperty={setDetailProperty}
               onDeleteProperty={handleDeleteProperty}
               onChangeStatus={handleChangePropertyStatus}
-              onBack={() => setActiveBuilderTab('home')}
             />
           );
         case 'inquiries':
-          if (builderActiveChatInquiry) {
+          if (activeChat) {
             return (
-              <MessagesScreen
+              <MessagesScreen accessToken={session?.accessToken}
                 userRole="builder"
-                initialInquiry={builderActiveChatInquiry}
+                initialInquiry={activeChat}
                 properties={properties}
                 onSelectProperty={(property) => setDetailProperty(property)}
-                onExitChat={() => setBuilderActiveChatInquiry(null)}
+                onExitChat={exitChat}
               />
             );
           }
@@ -623,8 +779,8 @@ export default function App() {
               inquiries={inquiries}
               properties={properties}
               onSelectProperty={setDetailProperty}
-              onMarkContacted={handleMarkContacted}
-              onOpenChat={(inquiry) => setBuilderActiveChatInquiry(inquiry)}
+              selectedId={selectedInquiry} bell={bell} onOpen={openInquiry}
+              onUpdate={handleInquiryUpdate} onRefresh={refreshInquiries} onMessages={item => void openChat(item.purpose === 'message' ? { threadId: item.id } : { inquiry_id: item.id })}
             />
           );
         case 'profile':
@@ -759,6 +915,12 @@ export default function App() {
       <SafeAreaView className="flex-1 bg-white" edges={['top', 'left', 'right']}>
         <StatusBar style="dark" />
 
+        {session && currentUser.role === 'builder' && capacity && (
+          <ListingManager key={capacity.account_token} token={session.accessToken} properties={properties}
+            capacity={capacity} refresh={refreshBuilder} page={manager} navigate={setManager}
+            preferred={preferred} setPreferred={setPreferred}
+            restore={id => handleChangePropertyStatus(id, 'restore')} />
+        )}
         {adminPanelVisible && session ? (
           <AdminPanelScreen accessToken={session.accessToken} onBack={() => setAdminPanelVisible(false)} />
         ) : <>
@@ -768,16 +930,30 @@ export default function App() {
           {renderScreenContent()}
         </View>
 
-        <BottomNav
+        {!(activeChat && chatKeyboardOpen) && <BottomNav
           role={currentUser.role}
           isGuest={!session}
           activeCustomerTab={activeCustomerTab}
           activeBuilderTab={activeBuilderTab}
-          onSelectCustomerTab={setActiveCustomerTab}
-          onSelectBuilderTab={setActiveBuilderTab}
+          onSelectCustomerTab={tab => { setActiveChat(null); setActiveCustomerTab(tab); }}
+          onSelectBuilderTab={tab => {
+            setSelectedInquiry(undefined);
+            setActiveChat(null);
+            setActiveBuilderTab(tab);
+          }}
           onOpenAddModal={openAddProperty}
-          inquiriesCount={inquiries.filter((i) => i.status === 'NEW').length}
-        />
+          inquiriesCount={alerts.filter(item => item.unread).length}
+        />}
+
+        {alertsOpen && <NotificationCenter items={alerts} onClose={() => setAlertsOpen(false)}
+          onOpen={item => {
+            if (item.event === 'message') {
+              void openChat({ threadId: item.id });
+            } else if (item.event === 'visit_accepted') {
+              markRead(item.id);
+              Alert.alert('Visit confirmed', [item.property, item.date].filter(Boolean).join(' · '));
+            } else openInquiry(item.id);
+          }} />}
 
         {/* Property Detail Modal */}
         <PropertyDetailModal
@@ -785,6 +961,10 @@ export default function App() {
           property={detailProperty}
           visible={detailProperty !== null}
           onClose={() => setDetailProperty(null)}
+          onMessage={property => {
+            if (currentUser.role !== 'customer') return Alert.alert('Open Enquiries to message a client.');
+            if (property.source && property.sourceId) void openChat({ listing_source: property.source, listing_id: property.sourceId });
+          }}
           onSubmitBooking={handleBookingSubmit}
           onLoginRequired={promptForLogin}
           onSelectProperty={setDetailProperty}

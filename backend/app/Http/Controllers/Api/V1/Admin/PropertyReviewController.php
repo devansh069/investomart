@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Api\V1\ApiController;
+use App\Services\BuilderPush;
 use App\Services\Listings\LegacyPropertyService;
 use App\Services\Listings\ListingPresenter;
 use Illuminate\Database\Query\Builder;
@@ -86,6 +87,10 @@ class PropertyReviewController extends ApiController
             ]);
         });
 
+        if ($approved) {
+            app(\App\Services\Listings\ListingCapacityService::class)->approved($id);
+        }
+        BuilderPush::legacyReview($id, $decision, $reason);
         return $this->success(['state' => $decision]);
     }
 }

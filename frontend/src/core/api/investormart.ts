@@ -9,6 +9,10 @@ export interface ApiListing {
   source: 'native' | 'legacy_property';
   source_id: string;
   read_only: boolean;
+  slot_type?: Property['slotType'];
+  slot_start?: string;
+  slot_end?: string;
+  capacity_status?: string;
   review_note?: string | null;
   reference?: string | null;
   title: string;
@@ -39,6 +43,11 @@ export interface ApiListing {
 }
 
 export interface ApiInquiry {
+  property_title?: string;
+  listing_source?: string;
+  listing_id?: string;
+  updated_at?: string;
+  last_message?: string | null;
   purpose?: Inquiry['purpose'];
   visit_date?: string | null;
   id: string;
@@ -111,6 +120,8 @@ export function mapListing(listing: ApiListing): Property {
     source: listing.source,
     sourceId: listing.source_id,
     readOnly: listing.read_only,
+    slotType: listing.slot_type, slotStart: listing.slot_start, slotEnd: listing.slot_end,
+    delisted: listing.capacity_status === 'delisted',
     reviewNote: listing.review_note ?? undefined,
     reference: listing.reference || undefined,
     title: listing.title,
@@ -154,16 +165,19 @@ export function mapInquiry(inquiry: ApiInquiry): Inquiry {
   const property = inquiry.property ? mapListing(inquiry.property) : undefined;
   return {
     id: inquiry.id,
+    lastMessage: inquiry.last_message || inquiry.message || '',
+    updatedAt: inquiry.updated_at,
+    providerName: property?.builderName,
     channel: inquiry.channel.toUpperCase() as Inquiry['channel'],
-    propertyId: property?.id || '',
-    propertyTitle: property?.title || 'Property',
+    propertyId: property?.id || (inquiry.listing_id ? `${inquiry.listing_source}:${inquiry.listing_id}` : ''),
+    propertyTitle: property?.title || inquiry.property_title || 'Property',
     propertyRent: property?.rent || 0,
     propertyLocation: property?.location,
     propertyImage: property?.imageUrl,
     customerName: inquiry.customer_name || 'InvestorMart client',
     customerPhone: inquiry.customer_phone || '',
     customerEmail: inquiry.customer_email || '',
-    message: inquiry.message || `${inquiry.channel} enquiry`,
+    message: inquiry.message || '',
     purpose: inquiry.purpose,
     visitDate: inquiry.visit_date || undefined,
     moveInDate: inquiry.move_in_date || undefined,
@@ -251,8 +265,22 @@ export async function submitInquiry(token: string, property: Property, payload: 
   return mapInquiry(response.data.inquiry);
 }
 
-export async function fetchProviderDashboard(token: string): Promise<{ listings: Property[]; capacity: { total: number; active: number; plan_hold: number } }> {
-  const response = await apiRequest<{ listings: ApiListing[]; listing_capacity: { total: number; active: number; plan_hold: number } }>('provider/dashboard', { accessToken: token });
+export interface ListingCapacity {
+  total: number;
+  active: number;
+  free_used: number;
+  plan_hold: number;
+  expires_at?: string;
+  account_token: string;
+  apple_ready: boolean;
+}
+
+export function changeVisibility(accessToken: string, listing: string, action: 'list' | 'free' | 'delist') {
+  return apiRequest('provider/visibility', { method: 'POST', accessToken, body: { listing, action } });
+}
+
+export async function fetchProviderDashboard(token: string): Promise<{ listings: Property[]; capacity: ListingCapacity }> {
+  const response = await apiRequest<{ listings: ApiListing[]; listing_capacity: ListingCapacity }>('provider/dashboard', { accessToken: token });
   return { listings: response.data.listings.map(mapListing), capacity: response.data.listing_capacity };
 }
 
@@ -315,9 +343,9 @@ export async function fetchAdminOverview(token: string): Promise<{ pending: Prop
   return { pending: listings.data.listings.map(mapListing), inquiries: inquiries.data.inquiries.map(mapInquiry) };
 }
 
-export async function reviewListing(token: string, property: Property, decision: 'approved' | 'rejected'): Promise<void> {
+export async function reviewListing(token: string, property: Property, decision: 'approved' | 'rejected', review_note?: string): Promise<void> {
   if (!property.sourceId) throw new Error('This property cannot be reviewed.');
-  await apiRequest(`admin/listings/${property.sourceId}/review`, { method: 'PATCH', accessToken: token, body: { decision } });
+  await apiRequest(`admin/listings/${property.sourceId}/review`, { method: 'PATCH', accessToken: token, body: { decision, review_note } });
 }
 
 export type { ApiEnvelope };

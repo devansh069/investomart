@@ -23,9 +23,9 @@ export function ProviderActions({ onAction }: { onAction: (action: Action) => vo
         <MessageSquare size={16} color="white" />
         <Text className="ml-2 text-sm font-bold text-white">Message</Text>
       </TouchableOpacity>
-      <TouchableOpacity onPress={() => onAction('enquiry')}
+      <TouchableOpacity onPress={() => onAction('callback')}
         className="flex-1 items-center justify-center rounded-full py-3 bg-white border border-slate-300">
-        <Text className="text-sm font-bold text-slate-900">Enquire</Text>
+        <Text className="text-sm font-bold text-slate-900">Request a call</Text>
       </TouchableOpacity>
     </View>
   );

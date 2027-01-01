@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Image, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
-  Bell,
   Briefcase,
   Building2,
   ChevronDown,
@@ -26,6 +25,7 @@ import { LocationPickerModal } from '../../../shared/components/LocationPickerMo
 import { filterProperties, propertyTypes } from '../filters';
 
 interface CustomerHomeProps {
+  bell?: React.ReactNode;
   properties: Property[];
   onSelectProperty: (property: Property) => void;
   onOpenFilter?: () => void;
@@ -111,7 +111,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({
   onClearFilters,
   favoriteIds,
   onToggleFavorite,
-  onSeeAll,
+  bell, onSeeAll,
   mode = 'home',
   cities,
 }) => {
@@ -255,10 +255,7 @@ export const CustomerHome: React.FC<CustomerHomeProps> = ({
               <ChevronDown size={16} color="#111827" />
             </View>
           </TouchableOpacity>
-          <View className="relative w-11 h-11 rounded-full bg-slate-50 items-center justify-center">
-            <Bell size={20} color="#111827" />
-            <View className="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full" />
-          </View>
+          {bell}
         </View>
 
         {/* LocationPickerModal */}

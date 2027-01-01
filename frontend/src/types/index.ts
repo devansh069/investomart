@@ -45,6 +45,10 @@ export interface Property {
   source?: 'native' | 'legacy_property';
   sourceId?: string;
   readOnly?: boolean;
+  slotType?: 'free' | 'premium';
+  slotStart?: string;
+  slotEnd?: string;
+  delisted?: boolean;
   reviewNote?: string;
   reference?: string;
   title: string;
@@ -86,6 +90,9 @@ export interface Property {
 export type InquiryStatus = 'NEW' | 'SITE_VISIT' | 'CONTACTED' | 'INTERESTED' | 'ACCEPTED';
 
 export interface Inquiry {
+  lastMessage?: string;
+  updatedAt?: string;
+  providerName?: string;
   purpose?: 'enquiry' | 'visit' | 'message' | 'callback';
   visitDate?: string;
   id: string;

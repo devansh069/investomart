@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\V1\Provider\LegacyPropertyMediaController;
 use App\Http\Controllers\Api\V1\Provider\ListingMediaController;
 use App\Http\Controllers\Api\V1\Provider\ProviderListingController;
 use App\Http\Controllers\Api\V1\System\HealthController;
+use App\Http\Controllers\Api\V1\Provider\PushDeviceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -49,6 +50,8 @@ Route::prefix('v1')->group(function (): void {
         Route::patch('/properties/{id}/review', [PropertyReviewController::class, 'review'])->whereNumber('id');
     };
 
+    Route::get('/local-review/inquiries', [AdminController::class, 'inquiries'])
+        ->middleware(\App\Http\Middleware\LocalPropertyReview::class);
     Route::prefix('local-review')->middleware(\App\Http\Middleware\LocalPropertyReview::class)->group($propertyReviews);
 
     Route::middleware('auth:sanctum')->group(function () use ($propertyReviews): void {
@@ -61,9 +64,18 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/favorites', [FavoriteController::class, 'index']);
         Route::put('/favorites/{source}/{id}', [FavoriteController::class, 'toggle'])->whereIn('source', ['native', 'legacy_property']);
+        Route::get('/me/alerts', [InquiryController::class, 'alerts']);
+        Route::patch('/me/alerts/{id}', [InquiryController::class, 'read'])->whereUuid('id');
+        Route::match(['put', 'delete'], '/me/push-device', [PushDeviceController::class, 'sync'])->middleware('account.role:client,builder,owner,broker');
+        Route::post('/conversations', [InquiryController::class, 'open'])->middleware('throttle:60,1');
+        Route::get('/conversations/{id}', [InquiryController::class, 'show'])->whereUuid('id');
+        Route::get('/me/inquiries', [InquiryController::class, 'mine']);
+        Route::get('/inquiries/{id}/messages', [InquiryController::class, 'messages'])->whereUuid('id');
+        Route::post('/inquiries/{id}/messages', [InquiryController::class, 'send'])->whereUuid('id')->middleware('throttle:60,1');
         Route::post('/inquiries', [InquiryController::class, 'store']);
 
         Route::middleware('account.role:builder,owner,broker')->prefix('provider')->group(function (): void {
+            Route::match(['put', 'delete'], '/push-device', [PushDeviceController::class, 'sync']);
             Route::get('/dashboard', [ProviderListingController::class, 'dashboard']);
             Route::get('/listings', [ProviderListingController::class, 'index']);
             Route::get('/listings/{id}/edit', [ProviderListingController::class, 'edit'])->whereNumber('id');
@@ -75,8 +87,8 @@ Route::prefix('v1')->group(function (): void {
             Route::post('/listings/{id}/media', [ListingMediaController::class, 'attach']);
             Route::get('/inquiries', [InquiryController::class, 'providerIndex']);
             Route::patch('/inquiries/{id}/status', [InquiryController::class, 'updateStatus']);
-            Route::post('/plans/{code}/orders', [PlanController::class, 'createOrder']);
-            Route::post('/plan-orders/{id}/verify', [PlanController::class, 'verify']);
+            Route::post('/visibility', [ProviderListingController::class,'visibility']);
+            Route::post('/apple-purchases', [PlanController::class,'apple'])->middleware('throttle:30,1');
         });
 
         Route::middleware('account.role:admin')->prefix('admin')->group(function () use ($propertyReviews): void {

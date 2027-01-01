@@ -106,7 +106,59 @@ function Review({ data, onDone, onRefresh }) {
   </article>;
 }
 
+function Enquiries() {
+  const [data, setData] = useState(null);
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    setData(null);
+    api('inquiries?page=' + page, null, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setData(result); })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  }, [page, revision]);
+  return <main className="workspace">
+    <div className="line"><h1>Enquiries {data && '(' + data.total + ')'}</h1>
+      <button onClick={() => setRevision(n => n + 1)}>Refresh</button></div>
+    {error && <p role="alert" className="error">{error}</p>}
+    {!data && !error && <p>Loading enquiries…</p>}
+    {data?.total === 0 && <p className="panel empty">No enquiries yet.</p>}
+    <div className="requests">{data?.inquiries.map(item => {
+      const property = item.property;
+      const label = item.purpose === 'visit' ? 'Visit request' : item.purpose === 'callback' ? 'Contact request' : 'Property enquiry';
+      return <article key={item.id} className="panel request">
+        <div className="line"><small>{label}</small><span className="badge">{item.status}</span></div>
+        <h2>{property?.title || item.property_title || 'Property'} · #{item.listing_id}</h2>
+        <p>{date(item.created_at)}</p>
+        <dl>{Object.entries({
+          'Listed by': property?.provider?.name || 'Provider unavailable',
+          Client: item.customer_name, Phone: item.customer_phone, Email: item.customer_email, Visit: item.visit_date,
+        }).filter(([,value]) => value).map(([key,value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+        {item.message && <p className="copy">{item.message}</p>}
+      </article>;
+    })}</div>
+    {data?.pages > 1 && <div className="line pagination">
+      <button disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+      {page} / {data.pages}
+      <button disabled={page >= data.pages} onClick={() => setPage(page + 1)}>Next</button>
+    </div>}
+  </main>;
+}
+
 function Portal() {
+  const [enquiries, setEnquiries] = useState(false);
+  return <>
+    <header><Brand/><button onClick={() => setEnquiries(value => !value)}>
+      {enquiries ? 'Property reviews' : 'Enquiries'}
+    </button></header>
+    {enquiries ? <Enquiries/> : <Reviews/>}
+  </>;
+}
+
+function Reviews() {
   const [state, setState] = useState('pending');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -140,7 +192,6 @@ function Portal() {
     return () => cancel.abort();
   }, [selected]);
   return <>
-    <header><Brand/></header>
     <main className="workspace">
       <div className="line"><h1>Property reviews</h1><button onClick={refresh}>↻ Refresh</button></div>
       <nav>{Object.entries(states).map(([key, label]) => <button key={key} aria-pressed={state === key}

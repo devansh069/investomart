@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, TextInput, Text, TouchableOpacity, View } from 'react-native';
 import { ArrowLeft, Check, Clock3, X } from 'lucide-react-native';
 import { fetchAdminOverview, reviewListing } from '../../../core/api/investormart';
 import type { Inquiry, Property } from '../../../types';
@@ -10,6 +10,7 @@ interface AdminPanelScreenProps {
 }
 
 export function AdminPanelScreen({ accessToken, onBack }: AdminPanelScreenProps) {
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<Property[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,7 +32,9 @@ export function AdminPanelScreen({ accessToken, onBack }: AdminPanelScreenProps)
 
   const review = async (property: Property, decision: 'approved' | 'rejected') => {
     try {
-      await reviewListing(accessToken, property, decision);
+      const reason = reasons[property.id]?.trim();
+      if (decision === 'rejected' && !reason) return Alert.alert('Enter a rejection reason');
+      await reviewListing(accessToken, property, decision, decision === 'rejected' ? reason : undefined);
       setPending((current) => current.filter((item) => item.id !== property.id));
     } catch (error) {
       Alert.alert('Review failed', error instanceof Error ? error.message : 'Please try again.');
@@ -58,6 +61,9 @@ export function AdminPanelScreen({ accessToken, onBack }: AdminPanelScreenProps)
           <View key={property.id} className="mt-4 p-4 bg-white rounded-2xl border border-slate-200">
             <Text className="text-sm font-bold text-slate-900">{property.title}</Text>
             <Text className="text-xs text-slate-500 mt-1">{property.location}, {property.city} · {property.builderName}</Text>
+            <TextInput placeholder="Reason if rejecting" maxLength={3000} value={reasons[property.id] ?? ''}
+              onChangeText={text => setReasons(current => ({ ...current, [property.id]: text }))}
+              className="border border-slate-200 rounded-xl p-3 mt-3" />
             <View className="flex-row mt-3">
               <TouchableOpacity onPress={() => void review(property, 'approved')} className="flex-1 py-2.5 rounded-xl bg-emerald-600 items-center flex-row justify-center mr-2">
                 <Check size={15} color="#fff" /><Text className="text-xs font-bold text-white ml-1">Approve</Text>

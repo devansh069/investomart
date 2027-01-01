@@ -45,6 +45,6 @@ class Listing extends Model
     {
         return $this->approval_status === 'approved'
             && $this->provider_status === 'active'
-            && $this->capacity_status === 'eligible';
+            && $this->capacity_status === 'eligible' && (!$this->slot_end || $this->slot_end > now()->toDateTimeString());
     }
 }

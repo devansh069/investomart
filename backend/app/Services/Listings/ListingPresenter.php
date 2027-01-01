@@ -66,6 +66,7 @@ class ListingPresenter
             'approval_status' => $listing->approval_status,
             'provider_status' => $listing->provider_status,
             'capacity_status' => $listing->capacity_status,
+            ...$this->term($listing),
             'posted_at' => $listing->created_at?->toIso8601String(),
             'views_count' => $listing->views_count,
             'inquiries_count' => 0,
@@ -130,7 +131,8 @@ class ListingPresenter
             'status' => $this->legacyWorkflowStatus($property),
             'approval_status' => $this->legacyApprovalStatus($property),
             'provider_status' => in_array(($property->mobile_status ?? null), ['paused', 'archived'], true) ? $property->mobile_status : 'active',
-            'capacity_status' => 'legacy',
+            'capacity_status' => $property->capacity_status ?? 'eligible',
+            ...$this->term($property),
             'posted_at' => $this->firstNonEmpty($property->add_time ?? null, $property->time ?? null),
             'views_count' => (int) ($property->pageview ?? 0),
             'inquiries_count' => 0,
@@ -155,11 +157,23 @@ class ListingPresenter
         if ($listing->provider_status === 'paused') {
             return 'PAUSED';
         }
-        if ($listing->capacity_status === 'plan_hold') {
-            return 'PLAN_HOLD';
-        }
+        return $this->visibility($listing);
+    }
 
-        return 'ACTIVE';
+    private function term(object $row): array
+    {
+        return ['slot_type'=>$row->slot_type ?? null,
+            'slot_start'=>isset($row->slot_start) ? \Illuminate\Support\Carbon::parse($row->slot_start)->toIso8601String() : null,
+            'slot_end'=>isset($row->slot_end) ? \Illuminate\Support\Carbon::parse($row->slot_end)->toIso8601String() : null];
+    }
+
+    private function visibility(object $row): string
+    {
+        if (($row->capacity_status ?? '') === 'delisted') return 'PAUSED';
+        if (isset($row->slot_end) && $row->slot_end <= now()->toDateTimeString()) {
+            return $row->slot_type === 'free' ? 'EXPIRED' : 'PLAN_HOLD';
+        }
+        return ($row->capacity_status ?? '') === 'plan_hold' ? 'PLAN_HOLD' : 'ACTIVE';
     }
 
     private function bedrooms(?string $value): ?int
@@ -493,7 +507,7 @@ class ListingPresenter
     {
         return match ($property->mobile_status ?? null) {
             'changes_requested' => 'CHANGES_REQUESTED', 'rejected' => 'REJECTED', 'paused' => 'PAUSED', 'archived' => 'ARCHIVED',
-            'pending' => 'PENDING', default => (int) ($property->status ?? 0) === 1 ? 'ACTIVE' : 'PENDING',
+            'pending' => 'PENDING', default => (int) ($property->status ?? 0) === 1 ? $this->visibility($property) : 'PENDING',
         };
     }
 

@@ -10,7 +10,7 @@ interface Props {
   saved: number;
   listings?: number;
   onOpenListings: () => void;
-  enquiries: number;
+  enquiries?: number;
   onLogin: () => void;
   onLogout: () => void;
   onOpenAdmin: () => void;
@@ -150,7 +150,7 @@ export function ProfileScreen({ listings, onOpenListings, account, saved, enquir
           ))}
       </View>
       <View className="mx-5 my-5 flex-row items-center bg-slate-50 rounded-2xl py-4">
-        {[[saved, 'Saved Homes'], [account ? enquiries : 0, 'Enquiries']].map(([count, label], i) => (
+        {[[saved, 'Saved Homes'], ...(enquiries === undefined ? [] : [[enquiries, listings == null ? 'Enquiries Made' : 'Enquiries']])].map(([count, label], i) => (
           <View key={label} className={i ? 'flex-1 items-center border-l border-slate-200' : 'flex-1 items-center'}>
             <Text className="text-lg font-bold text-slate-950">{count}</Text>
             <Text className="text-xs text-slate-500">{label}</Text>

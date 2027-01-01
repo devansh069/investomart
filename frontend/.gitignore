@@ -22,3 +22,8 @@ npm-debug.*
 yarn-debug.*
 yarn-error.*
 .DS_Store
+
+google-services.json
+*.p8
+*firebase-adminsdk*.json
+!modules/listing-store/ios/

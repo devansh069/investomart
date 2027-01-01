@@ -243,7 +243,9 @@ class AuthController extends ApiController
             'id' => (string) $account->id, 'phone' => $account->country_code.$account->phone,
             'country_code' => $account->country_code, 'name' => $account->name, 'email' => $account->email,
             'role' => $account->role, 'provider_type' => $account->provider_type,
-            'inquiries_count' => Inquiry::query()->where('client_account_id', $account->id)->count(),
+            'inquiries_count' => Inquiry::query()->where('client_account_id', $account->id)
+                ->where(fn ($query) => $query->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'))
+                ->count(),
             'company_name' => $account->company_name, 'avatar_url' => $account->avatar_url,
             'preferred_city' => $account->preferred_city,
             'location_prompted' => $account->location_prompted_at !== null || filled($account->preferred_city),

@@ -10,7 +10,6 @@ import {
   Alert,
 } from 'react-native';
 import {
-  ArrowLeft,
   Plus,
   MapPin,
   Eye,
@@ -29,10 +28,9 @@ interface BuilderPropertiesScreenProps {
   onSelectProperty: (property: Property) => void;
   onDeleteProperty: (id: string) => void;
   onChangeStatus: (id: string, action: ProviderListingStatusAction) => void;
-  onBack: () => void;
 }
 
-type FilterTab = 'changes_requested' | 'rejected' | 'all' | 'active' | 'pending' | 'paused' | 'archived';
+type FilterTab = 'expired' | 'plan_hold' | 'changes_requested' | 'rejected' | 'all' | 'active' | 'pending' | 'paused' | 'archived';
 
 export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = ({
   properties,
@@ -40,13 +38,12 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
   onSelectProperty,
   onDeleteProperty,
   onChangeStatus,
-  onBack,
 }) => {
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
 
   const [refreshing, setRefreshing] = useState(false);
   const tabs: Record<FilterTab, string> = {
-    all: 'All', pending: 'Pending', changes_requested: 'Edits requested',
+    all: 'All', expired: 'Expired', plan_hold: 'Plan hold', pending: 'Pending', changes_requested: 'Edits requested',
     rejected: 'Rejected', active: 'Active', paused: 'Paused', archived: 'Archived',
   };
   const matching = (tab: FilterTab) => properties.filter(prop => tab === 'all' || prop.status.toLowerCase() === tab);
@@ -55,6 +52,9 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
   const statusAction = (property: Property): { label: string; action: ProviderListingStatusAction; confirmation: string } | null => {
     if (property.status === 'ACTIVE') {
       return { label: 'Deactivate listing', action: 'paused', confirmation: 'This property will be hidden from clients until you restore it.' };
+    }
+    if (property.delisted || property.status === 'EXPIRED' || property.status === 'PLAN_HOLD') {
+      return { label: 'List again', action: 'restore', confirmation: 'Use an available slot or view premium plans.' };
     }
     if (property.status === 'PAUSED' || property.status === 'ARCHIVED') {
       return { label: 'Restore for approval', action: 'restore', confirmation: 'This property will be sent to the admin for approval before it is visible to clients.' };
@@ -109,7 +109,7 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
       );
     }
     const labels: Partial<Record<PropertyStatus, string>> = {
-      CHANGES_REQUESTED: 'Edits requested', PENDING: 'Pending approval', REJECTED: 'Rejected', PAUSED: 'Paused', ARCHIVED: 'Archived', PLAN_HOLD: 'Plan hold',
+      CHANGES_REQUESTED: 'Edits requested', PENDING: 'Pending approval', REJECTED: 'Rejected', PAUSED: 'Paused', ARCHIVED: 'Archived', PLAN_HOLD: 'Plan hold', EXPIRED: 'Expired',
     };
     return (
       <View className="bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
@@ -132,23 +132,10 @@ export const BuilderPropertiesScreen: React.FC<BuilderPropertiesScreenProps> = (
   return (
     <View className="flex-1 bg-[#f8fafc]">
       {/* Top Header */}
-      <View className="px-5 pt-3 pb-3 bg-white flex-row items-center justify-between border-b border-slate-100 shadow-xs">
-        {/* Back Button */}
-        <TouchableOpacity
-          onPress={onBack}
-          activeOpacity={0.7}
-          className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center active:bg-slate-200"
-        >
-          <ArrowLeft size={18} color="#0f172a" />
-        </TouchableOpacity>
-
-        {/* Title */}
+      <View className="px-5 pt-3 pb-3 bg-white h-16 items-center justify-center border-b border-slate-100 shadow-xs">
         <Text className="text-lg font-bold text-slate-900 tracking-tight">
           My Properties
         </Text>
-
-        {/* Spacer to keep title centered */}
-        <View className="w-10" />
       </View>
 
       {/* Filter Tabs */}
