@@ -33,7 +33,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   const totalListings = properties.length;
   const activeListings = properties.filter((p) => p.status === 'ACTIVE').length;
   const pausedListings = properties.filter((p) => p.status === 'PAUSED' || p.status === 'EXPIRED' || p.status === 'PLAN_HOLD').length;
-  const totalInquiries = inquiries.length;
+  const totalInquiries = inquiries.filter(i => i.purpose !== 'message').length;
   const remainingFreeSlots = Math.max(0, listingCapacity - activeListings);
   const listingAction = (property: Property): { label: string; action: ProviderListingStatusAction; message: string } | null => {
     if (property.status === 'ACTIVE') {

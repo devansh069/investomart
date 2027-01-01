@@ -67,6 +67,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/me/alerts', [InquiryController::class, 'alerts']);
         Route::patch('/me/alerts/{id}', [InquiryController::class, 'read'])->whereUuid('id');
         Route::match(['put', 'delete'], '/me/push-device', [PushDeviceController::class, 'sync'])->middleware('account.role:client,builder,owner,broker');
+        Route::post('/conversations', [InquiryController::class, 'open'])->middleware('throttle:60,1');
+        Route::get('/conversations/{id}', [InquiryController::class, 'show'])->whereUuid('id');
         Route::get('/me/inquiries', [InquiryController::class, 'mine']);
         Route::get('/inquiries/{id}/messages', [InquiryController::class, 'messages'])->whereUuid('id');
         Route::post('/inquiries/{id}/messages', [InquiryController::class, 'send'])->whereUuid('id')->middleware('throttle:60,1');

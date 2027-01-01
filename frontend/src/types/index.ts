@@ -86,6 +86,9 @@ export interface Property {
 export type InquiryStatus = 'NEW' | 'SITE_VISIT' | 'CONTACTED' | 'INTERESTED' | 'ACCEPTED';
 
 export interface Inquiry {
+  lastMessage?: string;
+  updatedAt?: string;
+  providerName?: string;
   purpose?: 'enquiry' | 'visit' | 'message' | 'callback';
   visitDate?: string;
   id: string;

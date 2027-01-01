@@ -73,11 +73,59 @@ class BuilderPushTest extends TestCase
         $this->getJson($path)->assertNotFound();
         $this->postJson($path, ['text' => 'test'])->assertNotFound();
         Sanctum::actingAs($this->builder);
-        $this->postJson($path, ['text' => 'Reply'])->assertForbidden();
+        $this->postJson($path, ['text' => 'Reply'])->assertOk()->assertJsonPath('data.messages.1.sender', 'me');
         $jobs = DB::table('im_push_outbox')->orderBy('id')->get();
         $this->assertSame([...$events, 'message'], $jobs->map(fn ($job) => json_decode($job->payload)->data->event)->all());
         $this->assertSame([DB::table('im_push_devices')->where('platform', 'ios')->value('id')], $jobs->pluck('device_id')->unique()->all());
         $this->assertStringNotContainsString('Private text', $jobs->toJson());
+    }
+
+    public function test_enquiry_and_listing_open_same_private_chat_and_push_only_to_recipient(): void
+    {
+        $client = Account::create(['phone' => '9000000001', 'role' => 'client', 'name' => 'Hardik']);
+        $this->app['auth']->forgetGuards();
+        $this->withToken($client->createToken('mobile-app')->plainTextToken)->putJson('/api/v1/me/push-device', [
+            'platform' => 'android', 'token' => 'ExpoPushToken[client]',
+        ])->assertOk();
+        $catalogue = $this->mock(CatalogueService::class);
+        $catalogue->shouldReceive('find')->andReturn(['title' => 'Villa']);
+        $catalogue->shouldReceive('resolveProvider')->andReturn($this->builder);
+        $listing = ['listing_source' => 'legacy_property', 'listing_id' => '4263'];
+        $lead = $this->postJson('/api/v1/inquiries', $listing + ['channel' => 'form', 'message' => 'Request details'])
+            ->assertCreated()->json('data.inquiry.id');
+        $other = Account::create(['phone' => '9000000003', 'role' => 'builder']);
+        Sanctum::actingAs($other);
+        $this->postJson('/api/v1/conversations', ['inquiry_id' => $lead])->assertNotFound();
+        Sanctum::actingAs($this->builder);
+        $id = $this->postJson('/api/v1/conversations', ['inquiry_id' => $lead])->assertOk()->json('data.inquiry.id');
+        $path = "/api/v1/inquiries/$id/messages";
+        $this->getJson('/api/v1/provider/inquiries')->assertJsonCount(1, 'data.inquiries');
+        Sanctum::actingAs($client);
+        $this->getJson('/api/v1/me/inquiries')->assertJsonCount(0, 'data.inquiries');
+        $this->postJson('/api/v1/conversations', $listing + ['provider_account_id' => $other->id])
+            ->assertOk()->assertJsonPath('data.inquiry.id', $id);
+        $this->assertDatabaseCount('im_push_outbox', 1);
+        Sanctum::actingAs($this->builder);
+        $this->postJson($path, ['text' => 'How can I help?'])->assertOk()->assertJsonPath('data.messages.0.sender', 'me');
+        Sanctum::actingAs($client);
+        $this->getJson('/api/v1/me/inquiries')->assertJsonCount(1, 'data.inquiries')
+            ->assertJsonPath('data.inquiries.0.last_message', 'How can I help?');
+        $this->getJson('/api/v1/me/alerts')->assertJsonPath('data.alerts.0.event', 'message');
+        $this->postJson($path, ['text' => 'Price?'])->assertOk()->assertJsonPath('data.messages.0.sender', 'other')
+            ->assertJsonPath('data.messages.1.sender', 'me');
+        $this->assertDatabaseCount('im_inquiry_messages', 2);
+        $first = DB::table('im_inquiry_messages')->min('id');
+        $this->getJson($path.'?after='.$first)->assertOk()->assertJsonCount(1, 'data.messages')
+            ->assertJsonPath('data.messages.0.text', 'Price?');
+        Sanctum::actingAs($this->builder);
+        $this->getJson($path)->assertJsonPath('data.messages.1.sender', 'other');
+        $this->assertNotNull(DB::table('im_inquiries')->where('id', $id)->value('provider_read_at'));
+        $jobs = DB::table('im_push_outbox')->orderBy('id')->pluck('payload')->map(fn ($row) => json_decode($row)->data);
+        $this->assertSame([(string) $this->builder->id, (string) $client->id, (string) $this->builder->id], $jobs->pluck('accountId')->all());
+        $this->assertSame([$lead, $id, $id], $jobs->pluck('inquiryId')->all());
+        Sanctum::actingAs($other);
+        $this->getJson("/api/v1/conversations/$id")->assertNotFound();
+        $this->postJson($path, ['text' => 'Hello'])->assertNotFound();
     }
 
     public function test_only_owner_can_confirm_visit_and_client_receives_one_alert(): void

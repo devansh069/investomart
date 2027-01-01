@@ -1,7 +1,7 @@
 import './global.css';
 import { useBuilderPush } from './src/core/useBuilderPush';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, AppState, Keyboard, Text, TouchableOpacity, View } from 'react-native';
 import { LockKeyhole } from 'lucide-react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -32,7 +32,7 @@ import {
   logout,
   mapAccount,
   fetchInquiryCount,
-  submitInquiry,
+  submitInquiry, mapInquiry, type ApiInquiry,
   toggleFavorite,
   updateInquiryStatus,
   updateMyProfile,
@@ -98,7 +98,18 @@ export default function App() {
   const [cities, setCities] = useState<string[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [adminPanelVisible, setAdminPanelVisible] = useState(false);
-  const [builderActiveChatInquiry, setBuilderActiveChatInquiry] = useState<Inquiry | null>(null);
+  const [activeChat, setActiveChat] = useState<Inquiry | null>(null);
+  const [chatKeyboardOpen, setChatKeyboardOpen] = useState(false);
+  useEffect(() => {
+    if (!activeChat) {
+      setChatKeyboardOpen(false);
+      return;
+    }
+    setChatKeyboardOpen(Keyboard.isVisible());
+    const show = Keyboard.addListener('keyboardDidShow', () => setChatKeyboardOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setChatKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, [activeChat]);
   const pendingFavorites = useRef(new Set<string>());
   const activeToken = useRef<string | null>(null);
   const guestLogin = useRef(false);
@@ -196,6 +207,7 @@ export default function App() {
     setSession(null);
     setCurrentUser(guestUser);
     setMade(undefined);
+    setActiveChat(null);
     setAlerts([]);
     setAlertsOpen(false);
     setSelectedInquiry(undefined);
@@ -206,7 +218,6 @@ export default function App() {
     setProperties([]);
     setFilters(defaultFilters);
     setDetailProperty(null);
-    setBuilderActiveChatInquiry(null);
     setAdminPanelVisible(false);
     setFilterModalVisible(false);
     setEditingDraft(undefined);
@@ -246,6 +257,7 @@ export default function App() {
     pendingFavorites.current = new Set();
     setFavoriteIds([]);
     setMade(undefined);
+    setActiveChat(null);
     setAlerts([]);
     setAlertsOpen(false);
     setSelectedInquiry(undefined);
@@ -366,7 +378,7 @@ export default function App() {
   };
 
   const openInquiry = (id?: string) => {
-    setBuilderActiveChatInquiry(null);
+    setActiveChat(null);
     setSelectedInquiry(id);
     setAlertsOpen(false);
     setActiveBuilderTab('inquiries');
@@ -376,6 +388,31 @@ export default function App() {
     }
   };
 
+  const openChat = async (target: { threadId: string } | { inquiry_id: string } | { listing_source: string; listing_id: string }) => {
+    if (!token) return;
+    try {
+      const result = 'threadId' in target
+        ? await apiRequest<{ inquiry: ApiInquiry }>('conversations/' + target.threadId, { accessToken: token })
+        : await apiRequest<{ inquiry: ApiInquiry }>('conversations', { method: 'POST', accessToken: token, body: target });
+      if (activeToken.current !== token) return;
+      const chat = mapInquiry(result.data.inquiry);
+      setAlertsOpen(false);
+      setDetailProperty(null);
+      setActiveChat(chat);
+      if (currentUser.role === 'builder') setActiveBuilderTab('inquiries');
+      else setActiveCustomerTab('messages');
+      markRead(chat.id);
+    } catch (error) {
+      Alert.alert('Unable to open conversation', error instanceof Error ? error.message : 'Please try again.');
+    }
+  };
+
+  const exitChat = () => {
+    setActiveChat(null);
+    void refreshInquiries().catch(() => {});
+    void refreshAlerts().catch(() => {});
+  };
+
   useBuilderPush(session, (data, opened) => {
     if (!session) return;
     void refreshAlerts().catch(() => {});
@@ -383,6 +420,10 @@ export default function App() {
       setDetailProperty(null);
       setFilterModalVisible(false);
       setAlertsOpen(false);
+    }
+    if (opened && data.event === 'message' && data.inquiryId) {
+      void openChat({ threadId: data.inquiryId });
+      return;
     }
     if (data.tab === 'notifications') {
       if (opened) {
@@ -572,7 +613,7 @@ export default function App() {
       onOpenAdmin={openAdminPanel}
       onLogout={() => { void handleLogout(); }}
       saved={favoriteIds.length}
-      enquiries={currentUser.role === 'builder' ? inquiries.length : session ? made ?? session.account.inquiries_count ?? 0 : undefined}
+      enquiries={currentUser.role === 'builder' ? inquiries.filter(i => i.purpose !== 'message').length : session ? made ?? session.account.inquiries_count ?? 0 : undefined}
       listings={currentUser.role === 'builder' ? properties.length : undefined}
       onOpenListings={() => setActiveBuilderTab('listings')}
     />
@@ -648,6 +689,9 @@ export default function App() {
           return (
             <MessagesScreen accessToken={session?.accessToken}
               userRole="customer"
+              initialInquiry={activeChat}
+              onExitChat={exitChat}
+              onSelectChat={id => void openChat({ threadId: id })}
               properties={properties}
               onSelectProperty={(property) => setDetailProperty(property)}
             />
@@ -687,14 +731,14 @@ export default function App() {
             />
           );
         case 'inquiries':
-          if (builderActiveChatInquiry) {
+          if (activeChat) {
             return (
               <MessagesScreen accessToken={session?.accessToken}
                 userRole="builder"
-                initialInquiry={builderActiveChatInquiry}
+                initialInquiry={activeChat}
                 properties={properties}
                 onSelectProperty={(property) => setDetailProperty(property)}
-                onExitChat={() => setBuilderActiveChatInquiry(null)}
+                onExitChat={exitChat}
               />
             );
           }
@@ -704,7 +748,7 @@ export default function App() {
               properties={properties}
               onSelectProperty={setDetailProperty}
               selectedId={selectedInquiry} bell={bell} onOpen={openInquiry}
-              onUpdate={handleInquiryUpdate} onRefresh={refreshInquiries} onMessages={setBuilderActiveChatInquiry}
+              onUpdate={handleInquiryUpdate} onRefresh={refreshInquiries} onMessages={item => void openChat(item.purpose === 'message' ? { threadId: item.id } : { inquiry_id: item.id })}
             />
           );
         case 'profile':
@@ -848,24 +892,26 @@ export default function App() {
           {renderScreenContent()}
         </View>
 
-        <BottomNav
+        {!(activeChat && chatKeyboardOpen) && <BottomNav
           role={currentUser.role}
           isGuest={!session}
           activeCustomerTab={activeCustomerTab}
           activeBuilderTab={activeBuilderTab}
-          onSelectCustomerTab={setActiveCustomerTab}
+          onSelectCustomerTab={tab => { setActiveChat(null); setActiveCustomerTab(tab); }}
           onSelectBuilderTab={tab => {
             setSelectedInquiry(undefined);
-            setBuilderActiveChatInquiry(null);
+            setActiveChat(null);
             setActiveBuilderTab(tab);
           }}
           onOpenAddModal={openAddProperty}
           inquiriesCount={alerts.filter(item => item.unread).length}
-        />
+        />}
 
         {alertsOpen && <NotificationCenter items={alerts} onClose={() => setAlertsOpen(false)}
           onOpen={item => {
-            if (item.event === 'visit_accepted') {
+            if (item.event === 'message') {
+              void openChat({ threadId: item.id });
+            } else if (item.event === 'visit_accepted') {
               markRead(item.id);
               Alert.alert('Visit confirmed', [item.property, item.date].filter(Boolean).join(' · '));
             } else openInquiry(item.id);
@@ -877,6 +923,10 @@ export default function App() {
           property={detailProperty}
           visible={detailProperty !== null}
           onClose={() => setDetailProperty(null)}
+          onMessage={property => {
+            if (currentUser.role !== 'customer') return Alert.alert('Open Enquiries to message a client.');
+            if (property.source && property.sourceId) void openChat({ listing_source: property.source, listing_id: property.sourceId });
+          }}
           onSubmitBooking={handleBookingSubmit}
           onLoginRequired={promptForLogin}
           onSelectProperty={setDetailProperty}

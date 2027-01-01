@@ -46,6 +46,12 @@
           "microphonePermission": false
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "07d4182a-1695-4df6-a1ed-dcc0b0aa7e6b"
+      }
+    },
+    "owner": "krishtechh"
   }
 }

@@ -42,6 +42,7 @@ export interface ApiInquiry {
   property_title?: string;
   listing_source?: string;
   listing_id?: string;
+  updated_at?: string;
   last_message?: string | null;
   purpose?: Inquiry['purpose'];
   visit_date?: string | null;
@@ -158,6 +159,9 @@ export function mapInquiry(inquiry: ApiInquiry): Inquiry {
   const property = inquiry.property ? mapListing(inquiry.property) : undefined;
   return {
     id: inquiry.id,
+    lastMessage: inquiry.last_message || inquiry.message || '',
+    updatedAt: inquiry.updated_at,
+    providerName: property?.builderName,
     channel: inquiry.channel.toUpperCase() as Inquiry['channel'],
     propertyId: property?.id || (inquiry.listing_id ? `${inquiry.listing_source}:${inquiry.listing_id}` : ''),
     propertyTitle: property?.title || inquiry.property_title || 'Property',

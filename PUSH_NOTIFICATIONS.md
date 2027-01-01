@@ -1,6 +1,6 @@
 # Builder push notifications
 
-InvestorMart uses Expo Push Service for both Android and iOS. Logged-in clients receive visit confirmations. Builders, brokers and owners receive alerts for their listings. The API identifies the recipient from the authenticated client or assigned listing provider. In-app alerts work independently of push credentials.
+InvestorMart uses Expo Push Service for both Android and iOS. Logged-in clients receive visit confirmations and new messages. Builders, brokers and owners receive alerts for their listings. The API identifies the recipient from the authenticated client or assigned listing provider. In-app alerts work independently of push credentials.
 
 ## Configure the native app
 
@@ -46,7 +46,7 @@ Use one scheduler per environment. In production run Laravel schedule:run from c
 
 Sign in as the listing provider on both phones and allow notifications. Submit a property and request edits, resubmit and approve it. Reject another submission with a reason. Review alerts open My Properties. Long reasons are shortened in the notification and available in full in My Properties.
 
-From a separate customer account submit an enquiry, a callback, a visit and a message on the approved listing. Send a follow-up from Inbox. Form alerts open the exact enquiry. The client Inbox contains only sent messages. Providers can read messages but cannot reply. Confirm a visit as its assigned provider and check that the client receives one confirmation in their home bell and via push. The lock screen shows the property title and relevant review feedback or visit date. Customer contact details and chat text are excluded.
+From a separate customer account submit an enquiry, a callback, a visit and a message on the approved listing. Send a follow-up from Inbox. Form alerts open the exact enquiry. Clients can start a conversation from a property. Providers can start one from an assigned enquiry. Send a message in each direction and verify that tapping the recipient’s alert opens the same conversation. Chat messages stay separate from enquiry forms. Confirm a visit as its assigned provider and check that the client receives one confirmation in their home bell and via push. The lock screen shows the property title and relevant review feedback or visit date. Customer contact details and chat text are excluded.
 
 Check im_push_devices for registrations and im_push_outbox for pending sends or receipts. Treat both as private. Expo ticket acceptance is not proof of device delivery. The scheduler checks receipts after 15 minutes, removes invalid tokens, and logs delivery errors. Logout removes the session's registration and pending deliveries. Previously submitted alerts may still arrive. No alerts are queued before registration or while disabled.
 

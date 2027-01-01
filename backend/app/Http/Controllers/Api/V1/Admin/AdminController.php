@@ -24,7 +24,7 @@ class AdminController extends ApiController
             'pending_listings' => Listing::query()->where('approval_status', 'pending')->count(),
             'live_listings' => Listing::query()->where('approval_status', 'approved')->where('provider_status', 'active')->where('capacity_status', 'eligible')->count(),
             'plan_held_listings' => Listing::query()->where('capacity_status', 'plan_hold')->count(),
-            'new_inquiries' => Inquiry::query()->where('status', 'new')->count(),
+            'new_inquiries' => Inquiry::query()->where('status', 'new')->where(fn ($q) => $q->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'))->count(),
             'payment_orders' => PlanOrder::query()->where('status', 'paid')->count(),
         ]]);
     }
@@ -72,9 +72,7 @@ class AdminController extends ApiController
     public function inquiries(Request $request, InquiryController $presenter, CatalogueService $catalogue): JsonResponse
     {
         $query = Inquiry::query()->latest();
-        if ($request->is('*/local-review/inquiries')) {
-            $query->where(fn ($q) => $q->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'));
-        }
+        $query->where(fn ($q) => $q->whereNull('metadata->purpose')->orWhere('metadata->purpose', '!=', 'message'));
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }

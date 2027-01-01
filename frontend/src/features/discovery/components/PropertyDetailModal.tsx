@@ -46,6 +46,7 @@ interface PropertyDetailModalProps {
   visible: boolean;
   onClose: () => void;
   onLoginRequired: () => void;
+  onMessage: (property: Property) => void;
   onSubmitBooking: (inquiry: Inquiry) => Promise<void>;
   onSelectProperty: (property: Property) => void;
   favoriteIds: string[];
@@ -59,7 +60,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
   visible,
   onClose,
   onLoginRequired,
-  onSubmitBooking,
+  onMessage, onSubmitBooking,
   onSelectProperty,
   favoriteIds,
   onToggleFavorite,
@@ -106,6 +107,11 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
   const openForm = (action: NonNullable<Inquiry['purpose']>) => {
     if (!account) {
       onLoginRequired();
+      return;
+    }
+    if (action === 'message') {
+      setShowBuilderProfile(false);
+      onMessage(property);
       return;
     }
     setPurpose(action);

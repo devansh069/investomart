@@ -74,6 +74,14 @@ class BuilderPush
         ]);
     }
 
+    public static function message(Inquiry $thread, string $title, bool $fromProvider): void
+    {
+        self::enqueue($fromProvider ? $thread->client_account_id : $thread->provider_account_id,
+            'New message', self::plainText($title), [
+                'event' => 'message', 'inquiryId' => $thread->id, 'tab' => $fromProvider ? 'notifications' : 'inquiries',
+            ]);
+    }
+
     public static function visitAccepted(Inquiry $inquiry, string $property): void
     {
         self::enqueue($inquiry->client_account_id, 'Visit confirmed',
@@ -100,7 +108,7 @@ class BuilderPush
             'channelId' => 'builder', 'sound' => 'default', 'priority' => 'high', 'ttl' => 86400], JSON_THROW_ON_ERROR);
         try {
             $query = self::devices()->where('a.id', $owner);
-            if ($data['event'] !== 'visit_accepted') {
+            if ($data['tab'] !== 'notifications') {
                 $query->where('a.role', '!=', 'client');
             }
             foreach ($query->pluck('d.id') as $device) {

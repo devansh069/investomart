@@ -11,6 +11,14 @@
     "preview": {
       "distribution": "internal"
     },
+    "testflight-local": {
+      "extends": "production",
+      "distribution": "store",
+      "env": {
+        "LOCAL_TESTFLIGHT": "1",
+        "EXPO_PUBLIC_API_BASE_URL": "http://192.168.1.39:8088/api/v1"
+      }
+    },
     "production": {
       "autoIncrement": true
     }

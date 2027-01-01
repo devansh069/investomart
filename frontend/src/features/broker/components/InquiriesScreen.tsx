@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Alert, FlatList, Linking, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { ArrowLeft, ChevronRight, Phone } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, Phone, MessageSquare } from 'lucide-react-native';
 import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
 import type { Inquiry, Property } from '../../../types';
 
 const labels = { enquiry: 'Property enquiry', visit: 'Visit request', callback: 'Contact request', message: 'Message' };
-const tabs = { all: 'All', enquiry: 'Property', visit: 'Visits', callback: 'Contact', message: 'Messages' };
+const tabs = { all: 'All', enquiry: 'Property', visit: 'Visits', callback: 'Contact' };
 type Props = {
   inquiries: Inquiry[]; properties: Property[]; selectedId?: string; bell: React.ReactNode;
   onOpen: (id?: string) => void; onSelectProperty: (property: Property) => void;
@@ -16,7 +16,9 @@ type Props = {
 export function InquiriesScreen({ inquiries, properties, selectedId, bell, onOpen, onSelectProperty, onUpdate, onRefresh, onMessages }: Props) {
   const [filter, setFilter] = useState<keyof typeof tabs>('all');
   const [busy, setBusy] = useState(false);
-  const item = inquiries.find(i => i.id === selectedId);
+  const leads = inquiries.filter(row => row.purpose !== 'message');
+  const chats = inquiries.filter(row => row.purpose === 'message');
+  const item = leads.find(i => i.id === selectedId);
   const property = properties.find(p => p.id === item?.propertyId);
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -50,9 +52,10 @@ export function InquiriesScreen({ inquiries, properties, selectedId, bell, onOpe
         {!!item.message && <Text selectable className="mt-3 text-slate-700 leading-6">{item.message}</Text>}
         <Text className="text-slate-500 text-xs mt-4">{new Date(item.createdAt).toLocaleString('en-IN')}</Text>
       </View>
-      {item.purpose === 'message' ? <TouchableOpacity onPress={() => onMessages(item)} className="rounded-xl bg-slate-950 mt-4 p-4">
-        <Text className="text-white font-bold text-center">Read messages</Text></TouchableOpacity>
-      : item.status === 'ACCEPTED' ? <Text className="font-bold text-emerald-700 text-center mt-5">Visit confirmed</Text>
+      <TouchableOpacity onPress={() => onMessages(item)} className="rounded-xl bg-white border border-slate-200 mt-4 p-4">
+        <Text className="text-slate-950 font-bold text-center">Message {item.customerName}</Text>
+      </TouchableOpacity>
+      {item.status === 'ACCEPTED' ? <Text className="font-bold text-emerald-700 text-center mt-5">Visit confirmed</Text>
       : item.purpose === 'visit' || item.status === 'NEW' ? <TouchableOpacity disabled={busy}
         onPress={() => void run(() => onUpdate(item.id, item.purpose === 'visit' ? 'accepted' : 'contacted'))}
         className="bg-slate-950 rounded-xl mt-4 p-4"><Text className="text-center text-white font-bold">
@@ -60,21 +63,51 @@ export function InquiriesScreen({ inquiries, properties, selectedId, bell, onOpe
         </Text></TouchableOpacity> : null}
     </ScrollView> : <TouchableOpacity className="p-6" onPress={() => void run(onRefresh)}><Text>Enquiry unavailable. Tap to refresh.</Text></TouchableOpacity>
     : <>
+      <View className="flex-1">
       <View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 16, gap: 8 }}>
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => <TouchableOpacity key={key}
           className={filter === key ? 'bg-slate-950 rounded-full px-4 py-2' : 'bg-white rounded-full px-4 py-2'}
           onPress={() => setFilter(key)}><Text className={filter === key ? 'text-white font-semibold' : 'text-slate-600'}>{tabs[key]}</Text></TouchableOpacity>)}
       </ScrollView></View>
-      <FlatList data={inquiries.filter(i => filter === 'all' || (i.purpose || 'enquiry') === filter)}
+      <FlatList data={leads.filter(i => filter === 'all' || (i.purpose || 'enquiry') === filter)}
         className="px-5" refreshing={busy} onRefresh={() => void run(onRefresh)} keyExtractor={i => i.id}
         ListEmptyComponent={<Text className="text-center text-slate-500 mt-10">No enquiries here yet</Text>}
         renderItem={({ item: row }) => <TouchableOpacity className="bg-white border border-slate-200 rounded-2xl mb-3 p-4" onPress={() => onOpen(row.id)}>
           <View className="flex-row items-center"><Text className="text-xs font-bold text-emerald-700 flex-1">{labels[row.purpose || 'enquiry']}</Text>
             <Text className="text-xs font-semibold text-slate-500">{row.status}</Text></View>
-          <Text className="font-bold text-base mt-2 text-slate-950">{row.customerName}</Text>
+          <View className="flex-row items-center mt-2">
+            <Text className="font-bold flex-1 text-base text-slate-950" numberOfLines={1}>{row.customerName}</Text>
+            <TouchableOpacity accessibilityLabel={'Message ' + row.customerName}
+              className="ml-2 bg-slate-950 flex-row items-center rounded-full px-3 py-2"
+              onPress={event => { event.stopPropagation(); onMessages(row); }}>
+              <MessageSquare size={14} color="white" />
+              <Text className="ml-1.5 text-xs font-bold text-white">Message</Text>
+            </TouchableOpacity>
+          </View>
           <Text className="text-sm text-slate-600 mt-1">{row.propertyTitle}{row.visitDate ? ' · ' + row.visitDate : ''}</Text>
           {!!row.message && <Text numberOfLines={1} className="mt-2 text-slate-500">{row.message}</Text>}
         </TouchableOpacity>} />
+      </View>
+      <View className="flex-1 border-t border-slate-200 bg-white">
+        <View className="px-5 py-4 flex-row items-center justify-between">
+          <Text className="text-lg font-bold text-slate-950">Messages</Text>
+          <Text className="text-sm text-slate-500">{chats.length}</Text>
+        </View>
+        <FlatList data={chats} className="px-5" keyExtractor={row => row.id} refreshing={busy} onRefresh={() => void run(onRefresh)}
+          ListEmptyComponent={<Text className="text-center text-slate-500 mt-6">Your conversations with clients will appear here.</Text>}
+          renderItem={({ item: row }) => <TouchableOpacity onPress={() => onMessages(row)}
+            className="flex-row items-center border-b border-slate-100 py-3">
+            <View className="rounded-full w-11 h-11 bg-slate-100 items-center justify-center mr-3">
+              <Text className="font-bold text-slate-800">{row.customerName.slice(0, 1).toUpperCase()}</Text>
+            </View>
+            <View className="flex-1">
+              <Text className="font-bold text-slate-950">{row.customerName}</Text>
+              <Text className="text-emerald-700 text-xs mt-1" numberOfLines={1}>{row.propertyTitle}</Text>
+              <Text className="text-slate-600 text-sm mt-1" numberOfLines={1}>{row.lastMessage || row.message}</Text>
+            </View>
+            <ChevronRight size={17} color="#64748b" />
+          </TouchableOpacity>} />
+      </View>
     </>}
   </View>;
 }

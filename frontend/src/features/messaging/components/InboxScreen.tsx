@@ -13,7 +13,7 @@ export function InboxScreen({ conversations, onSelectConversation }: {
   return <View className="flex-1 bg-slate-50">
     <View className="bg-white px-5 pt-5 pb-4 border-b border-slate-100">
       <Text className="text-2xl font-black text-slate-950">Inbox</Text>
-      <Text className="mt-1 text-sm text-slate-500">Messages you sent to listing providers</Text>
+      <Text className="mt-1 text-sm text-slate-500">Your conversations with listing providers</Text>
       <View className="mt-4 rounded-xl bg-slate-100 px-3 flex-row items-center">
         <Search size={17} color="#64748b" />
         <TextInput value={search} onChangeText={setSearch} placeholder="Search providers or properties"
