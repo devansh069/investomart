@@ -1,10 +1,11 @@
 import { PropertyPhoto } from '../../../shared/components/PropertyPhoto';
 import { ReviewFeedback } from './ReviewFeedback';
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, Alert, useWindowDimensions } from 'react-native';
 import { Property, Inquiry } from '../../../types';
 import type { ProviderListingStatusAction } from '../../../core/api/investormart';
-import { Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
+import { PlanArtwork } from './PlanArtwork';
+import { ClipboardList, ChartPie, Gift, ArrowRight, Plus, Eye, CheckCircle2, MessageSquare, Trash2, BedDouble, MapPin, Crown } from 'lucide-react-native';
 
 interface BuilderDashboardProps {
   bell: React.ReactNode;
@@ -35,7 +36,17 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
   const activeListings = properties.filter((p) => p.status === 'ACTIVE').length;
   const pausedListings = properties.filter((p) => p.status === 'PAUSED' || p.status === 'EXPIRED' || p.status === 'PLAN_HOLD').length;
   const totalInquiries = inquiries.filter(i => i.purpose !== 'message').length;
-  const remainingFreeSlots = Math.max(0, listingCapacity - activeListings);
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 385;
+  const rentals = properties.filter(p => p.listingType === 'Rent');
+  const rented = rentals.filter(p => p.status === 'RENTED').length;
+  const leads = inquiries.filter(i => i.purpose !== 'message' && i.status === 'NEW').length;
+  const metrics = [
+    {label:'Total listed', value:totalListings, caption:activeListings + ' active', Icon:ClipboardList, accent:false},
+    {label:'Inquiries', value:totalInquiries, caption:leads + ' new', Icon:MessageSquare, accent:false},
+    {label:'Occupancy', value: rentals.length ? Math.round(rented * 100 / rentals.length) + '%' : '—', caption:rented + ' rented', Icon:ChartPie, accent:true},
+  ];
+  const availableSlots = Math.max(0, listingCapacity - activeListings);
   const listingAction = (property: Property): { label: string; action: ProviderListingStatusAction; message: string } | null => {
     if (property.status === 'ACTIVE') {
       return { label: 'Deactivate', action: 'paused', message: 'This property will be hidden from clients until you restore it.' };
@@ -51,7 +62,7 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
 
   return (
     <FlatList
-      className="flex-1 bg-slate-50 px-5 pt-3"
+      className="flex-1 bg-slate-50 px-4 pt-4"
       showsVerticalScrollIndicator={false}
       data={properties}
       keyExtractor={(item) => item.id}
@@ -60,64 +71,64 @@ export const BuilderDashboard: React.FC<BuilderDashboardProps> = ({
       windowSize={5}
       ListHeaderComponent={
         <>
-          {/* Top Banner / Greeting */}
-          <View className="flex-row justify-between items-center mb-4">
-            <View className="flex-1">
-              <Text className="text-xl font-black text-slate-900">Builder Dashboard</Text>
-              <Text className="text-xs text-slate-500">{builderName}</Text>
+          <View className="flex-row items-center mb-5">
+            <View className="flex-1 mr-2">
+              <Text adjustsFontSizeToFit numberOfLines={1} className="text-xl font-black tracking-tight text-navy-900">Builder Dashboard</Text>
+              <Text numberOfLines={1} className="text-sm font-medium text-slate-500 mt-1">{builderName}</Text>
             </View>
-
             {bell}
-            <TouchableOpacity
-              onPress={onOpenAddModal}
-              activeOpacity={0.85}
-              className="ml-2 bg-slate-950 px-3 py-2 rounded-xl flex-row items-center"
-            >
-              <Plus size={15} color="#ffffff" />
-              <Text className="text-white text-xs font-bold ml-1">Add Property</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add Property"
+              onPress={onOpenAddModal} activeOpacity={0.85}
+              className="ml-2 bg-navy-900 h-11 px-3 rounded-full flex-row items-center">
+              <Plus size={18} color="#ffffff" />
+              {!compact && <Text className="text-white text-xs font-bold ml-1">Add Property</Text>}
             </TouchableOpacity>
           </View>
 
-          {/* KPI Stats Cards */}
-          <View className="flex-row space-x-3 mb-5">
-            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mr-2">
-              <Text className="text-[11px] font-medium text-slate-500">Total Listed</Text>
-              <Text className="text-2xl font-black text-slate-900 mt-1">{totalListings}</Text>
-              <Text className="text-[10px] text-emerald-600 font-semibold mt-0.5">{activeListings} Active</Text>
-            </View>
-
-            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mr-2">
-              <Text className="text-[11px] font-medium text-slate-500">Inquiries</Text>
-              <Text className="text-2xl font-black text-slate-950 mt-1">{totalInquiries}</Text>
-              <Text className="text-[10px] text-slate-600 font-semibold mt-0.5">Leads to follow up</Text>
-            </View>
-
-            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
-              <Text className="text-[11px] font-medium text-slate-500">Occupancy</Text>
-              <Text className="text-2xl font-black text-emerald-600 mt-1">
-                {totalListings > 0 ? Math.round(((totalListings - activeListings) / totalListings) * 100) : 0}%
-              </Text>
-              <Text className="text-[10px] text-slate-500 font-semibold mt-0.5">Rented units</Text>
-            </View>
+          <View className="flex-row gap-2 mb-4">
+            {metrics.map(({ label, value, caption, Icon, accent }) => (
+              <View key={label} className="flex-1 bg-white border border-slate-200 rounded-2xl px-2.5 py-3 shadow-xs">
+                <View className="w-8 h-8 items-center justify-center rounded-xl bg-emerald-50">
+                  <Icon size={18} color="#047857" strokeWidth={2.2}/>
+                </View>
+                <Text className="text-xs font-semibold text-slate-600 mt-2">{label}</Text>
+                <Text className={'text-2xl font-black my-1 ' + (accent ? 'text-emerald-700' : 'text-navy-900')}>{value}</Text>
+                <View className="self-start rounded-lg px-1.5 py-1 bg-slate-100">
+                  <Text className="text-[10px] font-semibold text-slate-600">{caption}</Text>
+                </View>
+              </View>
+            ))}
           </View>
 
-          <TouchableOpacity accessibilityRole="button" onPress={onManage} activeOpacity={0.88}
-            className="bg-slate-950 rounded-3xl p-5 mb-5 overflow-hidden">
-            <View className="absolute -right-8 -top-14 w-40 h-40 rounded-full bg-amber-400/10" />
+          <TouchableOpacity accessibilityRole="button" onPress={onManage} activeOpacity={0.9}
+            className="bg-navy-900 rounded-3xl p-4 mb-6 overflow-hidden">
+            <View pointerEvents="none" accessible={false} style={{position:'absolute', right:0, bottom:0, width:'37%', height:'100%', maxWidth:210}}>
+              <PlanArtwork />
+            </View>
             <View className="flex-row items-center justify-between">
-              <View className="flex-row items-center">
-                <Crown size={17} color="#fbbf24" />
-                <Text className="ml-2 font-bold text-amber-300">{listingCapacity === 10 ? 'Free tier' : 'Premium ' + listingCapacity}</Text>
+              <View className="flex-row items-center flex-1">
+                <View className="bg-amber-300/15 w-8 h-8 rounded-xl items-center justify-center">
+                  <Crown size={18} color="#fcd34d" fill="#fcd34d" />
+                </View>
+                <Text className="ml-2 text-base font-bold text-amber-300">{listingCapacity === 10 ? 'Free tier' : 'Premium ' + listingCapacity}</Text>
               </View>
-              <Text className="text-xs text-slate-300">{remainingFreeSlots} available</Text>
+              <Text className="text-xs font-semibold rounded-full overflow-hidden bg-white/10 text-white px-3 py-1.5">{availableSlots} available</Text>
             </View>
-            <Text className="text-white text-2xl font-black mt-3">{activeListings} / {listingCapacity} active listings</Text>
-            <View className="h-2 my-3 rounded-full bg-slate-700 overflow-hidden">
-              <View className="h-full rounded-full bg-amber-400" style={{width: (Math.min(1, activeListings / listingCapacity) * 100 + '%') as `${number}%`}} />
+            <View style={{width:'68%'}}>
+              <Text className="mt-3 font-black text-white text-xl" adjustsFontSizeToFit numberOfLines={1}>{activeListings} / {listingCapacity} active listings</Text>
+              <View className="h-2 mt-2.5 rounded-full bg-slate-700 overflow-hidden">
+                <View className="h-full rounded-full bg-amber-300" style={{width: `${Math.min(100, activeListings * 100 / listingCapacity)}%`}} />
+              </View>
+              <View className="flex-row items-center mt-3">
+                <Gift size={15} color="#fcd34d"/>
+                <Text className="ml-1.5 flex-1 text-xs leading-4 text-slate-200">10 free slots · 3 months each</Text>
+              </View>
+              {pausedListings > 0 && <Text className="mt-2 text-xs font-semibold text-amber-200">{pausedListings} inactive</Text>}
+              <View className="mt-4 self-start flex-row items-center rounded-full border border-slate-500 px-3 py-2">
+                <Text className="text-xs font-bold text-white shrink mr-1">Manage listings &amp; plans</Text>
+                <ArrowRight size={14} color="#fff"/>
+              </View>
             </View>
-            <Text className="text-slate-300 text-xs">10 free slots · 3 months per free listing</Text>
-            {pausedListings > 0 && <Text className="text-amber-200 mt-2 text-xs">{pausedListings} inactive · Review your listings</Text>}
-            <Text className="mt-4 font-bold text-white">Manage listings &amp; plans  →</Text>
           </TouchableOpacity>
 
           {/* Property Listings Management Header */}

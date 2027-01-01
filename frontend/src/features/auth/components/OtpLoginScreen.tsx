@@ -467,7 +467,7 @@ export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
               onPress={handleVerifyOtp}
               disabled={isSubmitting || otpExpired}
               activeOpacity={0.88}
-              className="w-full bg-slate-950 py-3.5 rounded-full flex-row items-center justify-center shadow-md active:opacity-90"
+              className="w-full mb-4 bg-slate-950 py-3.5 rounded-full flex-row items-center justify-center shadow-md active:opacity-90"
             >
               <Text className="text-sm font-bold text-white mr-2">{isSubmitting ? 'Verifying...' : 'Verify & Continue'}</Text>
               <CheckCircle2 size={16} color="#ffffff" />
