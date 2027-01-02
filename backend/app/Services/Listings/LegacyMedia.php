@@ -4,6 +4,7 @@ namespace App\Services\Listings;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class LegacyMedia
 {
@@ -18,23 +19,31 @@ final class LegacyMedia
         if ($rows->isEmpty()) {
             return $rows;
         }
-        $projects = DB::table('project')->where('status', 1)
-            ->whereIn('id', $rows->pluck('project_id')->filter()->unique())
-            ->get(['id', ...self::PROJECT_FIELDS])->keyBy('id');
-        $gallery = DB::table('project_galery')->where('is_delete', 0)
-            ->where(function ($q) use ($rows, $projects) {
-                $q->where(fn ($q) => $q->where('type', 2)->whereIn('reference_id', $rows->pluck('pro_id')))
-                    ->orWhere(fn ($q) => $q->where('type', 1)->whereIn('reference_id', $projects->keys()));
-            })->orderBy('id')->get(['type', 'reference_id', 'galery_image'])
-            ->groupBy(fn ($item) => $item->type.':'.$item->reference_id);
+        $projectColumns = Schema::hasTable('project')
+            ? array_values(array_intersect(self::PROJECT_FIELDS, Schema::getColumnListing('project')))
+            : [];
+        $projectIds = $rows->pluck('project_id')->filter()->unique();
+        $projects = ($projectIds->isNotEmpty() && Schema::hasTable('project'))
+            ? DB::table('project')->where('status', 1)
+                ->whereIn('id', $projectIds)
+                ->get(['id', ...$projectColumns])->keyBy('id')
+            : collect();
+        $gallery = Schema::hasTable('project_galery')
+            ? DB::table('project_galery')->where('is_delete', 0)
+                ->where(function ($q) use ($rows, $projects) {
+                    $q->where(fn ($q) => $q->where('type', 2)->whereIn('reference_id', $rows->pluck('pro_id')))
+                        ->orWhere(fn ($q) => $q->where('type', 1)->whereIn('reference_id', $projects->keys()));
+                })->orderBy('id')->get(['type', 'reference_id', 'galery_image'])
+                ->groupBy(fn ($item) => $item->type.':'.$item->reference_id)
+            : collect();
 
         foreach ($rows as $row) {
             $row->projectMedia = [];
             $project = $projects->get($row->project_id);
             if ($project) {
-                foreach (self::PROJECT_FIELDS as $field) {
+                foreach ($projectColumns as $field) {
                     $folder = $field === 'brochure' ? 'project/brochure' : 'project_folder/'.$field;
-                    $row->projectMedia[$field] = self::urls($project->{$field}, $folder);
+                    $row->projectMedia[$field] = self::urls($project->{$field} ?? null, $folder);
                 }
             }
             $row->galleryMedia = [];

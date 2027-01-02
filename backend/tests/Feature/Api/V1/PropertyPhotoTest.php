@@ -124,4 +124,24 @@ class PropertyPhotoTest extends TestCase
             $base.'property_folder/property_floorplan/floor.webp', $base.'property_folder/propety_map/map.jpg',
         ], LegacyMedia::images($row));
     }
+
+    public function test_legacy_media_skips_missing_project_columns(): void
+    {
+        $schema = $this->app['db']->getSchemaBuilder();
+        $schema->table('project', fn ($table) => $table->dropColumn('project_siteb'));
+
+        $row = (object) ['source' => 'web', 'pro_id' => 42, 'project_id' => 52];
+        $project = ['id' => 52, 'status' => 1, 'project_baner' => 'banner.jpg'];
+        foreach ($schema->getColumns('project') as $column) {
+            if (! $column['nullable'] && $column['default'] === null) {
+                $project[$column['name']] ??= 0;
+            }
+        }
+        $this->app['db']->table('project')->insert($project);
+
+        LegacyMedia::attach(collect([$row]));
+
+        $this->assertArrayHasKey('project_baner', $row->projectMedia);
+        $this->assertArrayNotHasKey('project_siteb', $row->projectMedia);
+    }
 }
